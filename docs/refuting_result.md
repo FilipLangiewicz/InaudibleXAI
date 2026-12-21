@@ -57,7 +57,11 @@ All controls come from the project card:
 
 - `between_clips`: the change of the output between two different clips (card, "First steps").
 - `resynthesis`: STFT and inverse STFT without a change. It shows the artifacts of the resynthesis alone (card, "Watch out for").
-- `random_deletion`: the same number of bins per frame, removed at random lines. It is the random perturbation of the same size (card, "Toolbox").
+- `random_deletion`: the same number of bins per frame and critical band, removed at random lines. It is the random perturbation of the same size (card, "Toolbox").
+  - The team changed this control on 2026-12-22, before T3. The jobs before this date selected the lines over all frequencies.
+  - The old control removed too many bins in the frequency range of the models. For AST (0 to 8 kHz, `mpeg1`, 96 dB), it removed 84 % of the bins, and the deletion removed 61 %.
+  - The control has the same number of bins, but not the same energy. It also removes loud bins. Thus a comparison with the deletion must also give the energy.
+  - The verdict does not use this control.
 - a random map, for the attribution mass (card, "Plan" and "Toolbox").
 
 Each value has a 95 % bootstrap interval over the clips. We call a difference a difference only when the intervals show it (card, "Toolbox").
