@@ -54,7 +54,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B", "NPY"]
 
 [tool.mypy]
-files = ["src/inaudible/masking.py", "src/inaudible/deletion.py", "src/inaudible/metrics.py"]
+files = ["src/inaudible/masking.py", "src/inaudible/deletion.py", "src/inaudible/grid.py", "src/inaudible/metrics.py"]
 ignore_missing_imports = true
 strict_optional = true
 disallow_untyped_defs = true
