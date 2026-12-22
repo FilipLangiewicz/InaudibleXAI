@@ -87,7 +87,7 @@ The card does not give a number for "within the between-clip control". The team 
    - In all other cases, the result is not clear. Then we add clips.
 5. We add clips only one time. We fix the number of clips before the second run. The verdict of the second run is final, also if it is "not clear". If we add clips until the verdict is clear, the verdict is biased.
 
-We added step 5 on 2026-12-22. The first case is BEATs with `lin_abdulla` at 92 dB: 5.4 % [4.0, 7.0] on 300 clips. The second run uses the 800 clips of ESC-50 folds 4 and 5.
+We added step 5 on 2026-12-22. The first case is BEATs with `lin_abdulla` at 92 dB: 5.4 % [4.0, 7.0] on 300 clips. The second run uses the 800 clips of ESC-50 folds 4 and 5. Its result is 5.5 % [4.7, 6.4]. Thus the final verdict is "not clear".
 
 The margin of 5 % is a decision of the team. It is the same value as in the first version of this file. The rows `deletion_vs_between` of `summary.csv` give the ratio, its interval and the verdict.
 
