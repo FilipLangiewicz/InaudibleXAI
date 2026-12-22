@@ -1,0 +1,58 @@
+{
+  "commit": "e99433fc3fbe6364edee5aa9886f479c0d41fd73",
+  "versions": {
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "scipy": "1.16.3",
+    "visqol": "3.8.0",
+    "torch": "2.11.0+cpu",
+    "transformers": "5.20.2"
+  },
+  "sample_rates": [
+    32000
+  ],
+  "level_dbfs": {
+    "min": -63.8,
+    "median": -56.5,
+    "max": -28.1
+  },
+  "birdnet": {
+    "model": "birdnet-v3.0.1-global-12k",
+    "n_classes": 11725,
+    "seconds_per_clip": 0.25541844526926677,
+    "unknown_species": [
+      "warvir"
+    ],
+    "clips": 295,
+    "top1_all_classes": 0.535593220338983,
+    "top1_of_17_species": 0.7186440677966102,
+    "chance": 0.058823529411764705,
+    "median_top1_probability": 0.3554147481918335,
+    "max_difference_single_clip": 4.76837158203125e-06,
+    "max_difference_to_reference": 1.7881393432617188e-07
+  },
+  "birdset_ast": {
+    "model": "DBD-research-group/AST-BirdSet-XCL",
+    "n_classes": 9736,
+    "seconds_per_clip": 2.647080936431885,
+    "unknown_species": [],
+    "clips": 300,
+    "top1_all_classes": 0.17666666666666667,
+    "top1_of_18_species": 0.59,
+    "chance": 0.05555555555555555,
+    "median_top1_probability": 0.1544211506843567,
+    "max_difference_single_clip": 7.62939453125e-06
+  },
+  "birdset_wav2vec2": {
+    "model": "DBD-research-group/Wav2Vec2-Base-BirdSet-XCL",
+    "n_classes": 9736,
+    "seconds_per_clip": 0.836773107846578,
+    "unknown_species": [],
+    "clips": 300,
+    "top1_all_classes": 0.18,
+    "top1_of_18_species": 0.52,
+    "chance": 0.05555555555555555,
+    "median_top1_probability": 0.15889915823936462,
+    "max_difference_single_clip": 2.09808349609375e-05
+  }
+}
