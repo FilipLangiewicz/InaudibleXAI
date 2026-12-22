@@ -86,7 +86,7 @@ This rule also does not apply to `sessions/`. The project card tells the team to
 1. Run `just sessions` before each commit that adds code from an agent session.
 2. Commit the new or changed files in `sessions/` together with the code.
 
-`just sessions` copies the raw `.jsonl` sessions of this project from `~/.claude/projects/`. It replaces the values from `.env` and the e-mail addresses with `<redacted>`.
+`just sessions` copies the raw `.jsonl` sessions of this project from `~/.claude/projects/`. It replaces the values from `.env` and the e-mail addresses with `<redacted>`. It also removes the text of papers, because the repository is public.
 
 ## Git
 
