@@ -209,24 +209,24 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
     parts = {
         s: load_waves(g["filename"].tolist(), classifier.sample_rate, cache_dir) for s, g in clips.groupby("split")
     }
+    # Two decoders with the same data seed differ only in the random start and in the order of the training.
+    data_seed = cfg["data"].get("seed", cfg["seed"])
     noise = [
         _resample(*read_audio(p), classifier.sample_rate).astype(np.float32)  # type: ignore[call-arg]
-        for p in download_wham_noise(cfg["data"]["n_noise"], cfg["seed"], cache_dir / "wham")
+        for p in download_wham_noise(cfg["data"]["n_noise"], data_seed, cache_dir / "wham")
     ]
     rng = np.random.default_rng(cfg["seed"])
     torch.manual_seed(cfg["seed"])
     length = parts["train"].shape[1]
     # The validation noise is the same in each epoch.
-    valid = mix_noise(
-        *(torch.from_numpy(a) for a in (parts["valid"], random_noise(noise, len(parts["valid"]), length, rng)))
-    )
-    valid_waves = valid.numpy()
+    valid_noise = random_noise(noise, len(parts["valid"]), length, np.random.default_rng(data_seed))
+    valid_waves = mix_noise(torch.from_numpy(parts["valid"]), torch.from_numpy(valid_noise)).numpy()
 
     lmac = LMAC(classifier.model, MaskDecoder().to(device), WINDOW, HOP, tcfg["amp"])
     optimizer = torch.optim.Adam(lmac.decoder.parameters(), lr=tcfg["lr"], weight_decay=tcfg["weight_decay"])
     schedule = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=3)
     scaler = torch.amp.GradScaler("cuda", enabled=tcfg["amp"])
-    history = [{"epoch": 0, "seconds": 0.0} | evaluate(lmac, valid_waves, size, weights, cfg["seed"])]
+    history = [{"epoch": 0, "seconds": 0.0} | evaluate(lmac, valid_waves, size, weights, data_seed)]
     n_steps = tcfg.get("steps_per_epoch") or len(parts["train"]) // size
     for epoch in range(1, tcfg["epochs"] + 1):
         t0 = time.time()
@@ -246,7 +246,7 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             train_loss += loss.item() / n_steps
         seconds = time.time() - t0
         row = {"epoch": epoch, "seconds": seconds, "train_loss": train_loss}
-        row |= evaluate(lmac, valid_waves, size, weights, cfg["seed"])
+        row |= evaluate(lmac, valid_waves, size, weights, data_seed)
         history.append(row)
         if row["loss"] == min(h["loss"] for h in history[1:]):
             best = row
@@ -255,6 +255,9 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             schedule.step(row["loss"])
         print(cfg["codename"], {k: round(v, 4) for k, v in row.items()}, flush=True)
         pd.DataFrame(history).to_csv(out_dir / "history.csv", index=False)
+        if not np.isfinite(row["loss"]):
+            print(cfg["codename"], "stops: the loss is not finite", flush=True)
+            break
 
     lmac.decoder.load_state_dict(torch.load(out_dir / "decoder.pt", map_location=device, weights_only=True))
     lmac.decoder.eval()

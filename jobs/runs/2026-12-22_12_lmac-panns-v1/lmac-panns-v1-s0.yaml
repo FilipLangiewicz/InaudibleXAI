@@ -1,0 +1,19 @@
+# Issue #25: the L-MAC decoder of PANNs for the audit. v1-s0 and v1-s1 differ only in the seed of the training.
+experiment: t6-lmac
+seed: 0
+data:
+  clip_list: data/clips/esc50_lmac.csv  # ESC-50 folds 1 to 3
+  n_noise: 2000  # random files of the training part of WHAM!
+  seed: 0  # the noise files and the validation noise
+training:
+  epochs: 200  # as the recipe of the authors
+  batch_size: 16
+  lr: 0.0002
+  weight_decay: 0.000002
+  halve_from_epoch: 100
+  amp: true  # float16; the trial shows similar values with float32
+  loss_weights:
+    in: 4.0
+    out: 0.2
+    mask: 6.4  # the recipe has 0.4 and sums over the 16 clips of a batch
+n_listen: 10
