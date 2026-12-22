@@ -34,6 +34,14 @@ fetch FOLDER:
     bash jobs/kaggle.sh kernels output "rozaliachojnacka/inaudiblexai-$job" -p "jobs/runs/{{FOLDER}}/output" --file-pattern '(json|csv|yaml|wav|npz)$'
     for d in jobs/runs/{{FOLDER}}/output/*/; do poetry run python -c "from pathlib import Path; from inaudible.experiment import log_to_mlflow; print(log_to_mlflow(Path('$d')))"; done
 
+# Make the ABX listening test in abx/ (then open abx/index.html), for example: just abx --trials 20
+abx *ARGS:
+    poetry run python -m inaudible.abx make {{ARGS}}
+
+# Apply the binomial test to the saved answers, for example: just abx-score data/listening/*.csv
+abx-score +FILES:
+    poetry run python -m inaudible.abx score {{FILES}}
+
 # Copy the agent sessions of this project into sessions/ and remove secrets and e-mail addresses
 sessions:
     #!/usr/bin/env bash
