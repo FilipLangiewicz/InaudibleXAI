@@ -82,13 +82,19 @@ def test_remote_file_reads_ranges(monkeypatch):
     class Response(io.BytesIO):
         headers = {"ETag": "x", "Content-Length": "200"}
 
+    calls = []
+
     def urlopen(request, timeout):
+        calls.append(request)
+        if len(calls) % 2:  # Each first attempt fails.
+            raise ConnectionResetError
         if request.get_method() == "HEAD":
             return Response()
         first, last = map(int, request.get_header("Range").removeprefix("bytes=").split("-"))
         return Response(content[first : last + 1])
 
     monkeypatch.setattr(data.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(data.time, "sleep", lambda s: None)
     f = io.BufferedReader(data.RemoteFile("http://host/file", "x"), 16)
     f.seek(-10, io.SEEK_END)
     assert f.read() == content[-10:]
@@ -96,3 +102,18 @@ def test_remote_file_reads_ranges(monkeypatch):
     assert f.read(60) == content[50:110]
     with pytest.raises(ValueError, match="changed"):
         data.RemoteFile("http://host/file", "y")
+
+
+def test_retry_gives_the_last_error(monkeypatch):
+    waits = []
+    monkeypatch.setattr(data.time, "sleep", waits.append)
+    with pytest.raises(ZeroDivisionError):
+        data._retry(lambda: 1 / 0, wait_s=1)
+    assert not waits  # An error that is not a network error stops at once.
+
+    def fail():
+        raise ConnectionResetError
+
+    with pytest.raises(ConnectionResetError):
+        data._retry(fail, wait_s=1, attempts=4)
+    assert waits == [1, 2, 4]

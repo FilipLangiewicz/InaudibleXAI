@@ -4,19 +4,23 @@
 """
 
 import hashlib
+import http.client
 import io
 import os
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, TypeVar
 
 import numpy as np
 import pandas as pd
 import soundfile as sf
+
+T = TypeVar("T")
 
 # A fixed commit of the ESC-50 repository keeps the clips the same in every run.
 ESC50_COMMIT = "33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6"
@@ -134,15 +138,37 @@ def download_hsn(filenames: list[str], dest: Path) -> list[Path]:
 DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn}
 
 
+def _retry(action: Callable[[], T], wait_s: float, attempts: int = 6) -> T:
+    """Zenodo sometimes gives a 504, and S3 sometimes closes a connection."""
+    for attempt in range(attempts - 1):
+        try:
+            return action()
+        except (OSError, http.client.HTTPException):
+            time.sleep(wait_s * 2**attempt)
+    return action()
+
+
+def _download(url: str, path: Path) -> None:
+    _retry(lambda: urllib.request.urlretrieve(url, path), wait_s=5)
+
+
 class RemoteFile(io.RawIOBase):
     """A file on a server that permits range requests. zipfile can read one member without the complete archive."""
 
     def __init__(self, url: str, etag: str) -> None:
         self.url, self.position = url, 0
-        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
-            if r.headers["ETag"] != etag:
-                raise ValueError(f"{url} changed: the ETag is {r.headers['ETag']}, expected {etag}")
-            self.size = int(r.headers["Content-Length"])
+        headers, _ = self._request(urllib.request.Request(url, method="HEAD"))
+        if headers["ETag"] != etag:
+            raise ValueError(f"{url} changed: the ETag is {headers['ETag']}, expected {etag}")
+        self.size = int(headers["Content-Length"])
+
+    @staticmethod
+    def _request(request: urllib.request.Request) -> tuple[Any, bytes]:
+        def send() -> tuple[Any, bytes]:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                return r.headers, r.read()
+
+        return _retry(send, wait_s=1)
 
     def readable(self) -> bool:
         return True
@@ -161,15 +187,14 @@ class RemoteFile(io.RawIOBase):
         end = min(self.position + len(buffer), self.size)
         if end <= self.position:
             return 0
-        request = urllib.request.Request(self.url, headers={"Range": f"bytes={self.position}-{end - 1}"})
-        with urllib.request.urlopen(request, timeout=60) as r:
-            data = r.read()
+        byte_range = {"Range": f"bytes={self.position}-{end - 1}"}
+        _, data = self._request(urllib.request.Request(self.url, headers=byte_range))
         buffer[: len(data)] = data
         self.position += len(data)
         return len(data)
 
 
-def download_wham_noise(n_files: int, seed: int, dest: Path, threads: int = 16) -> list[Path]:
+def download_wham_noise(n_files: int, seed: int, dest: Path, threads: int = 8) -> list[Path]:
     """Download n_files random files of the training part of WHAM!. zipfile checks the CRC of each file."""
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -191,17 +216,6 @@ def download_wham_noise(n_files: int, seed: int, dest: Path, threads: int = 16) 
     with ThreadPoolExecutor(threads) as pool:
         list(pool.map(get, [chosen[i::threads] for i in range(threads)]))
     return [dest / Path(name).name for name in chosen]
-
-
-def _download(url: str, path: Path, attempts: int = 5) -> None:
-    for attempt in range(attempts):
-        try:
-            urllib.request.urlretrieve(url, path)
-            return
-        except urllib.error.URLError:  # Zenodo sometimes gives a 504.
-            if attempt == attempts - 1:
-                raise
-            time.sleep(10 * 2**attempt)
 
 
 def fetch(url: str, checksum: str, cache: Path = CACHE_DIR) -> Path:
