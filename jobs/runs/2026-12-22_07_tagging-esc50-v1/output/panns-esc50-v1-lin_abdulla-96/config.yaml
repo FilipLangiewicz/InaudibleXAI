@@ -1,0 +1,22 @@
+experiment: t3-tagging
+seed: 0
+data:
+  source: esc50
+  clip_list: data/clips/esc50_t3.csv
+masking:
+  n_fft: 512
+  model: lin_abdulla
+  playback_db: 96.0
+audibility:
+  visqol: true
+model:
+  name: panns
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: panns-esc50-v1-lin_abdulla-96
+job: panns-esc50-v1
+variant:
+  masking.model: lin_abdulla
+  masking.playback_db: 96.0
