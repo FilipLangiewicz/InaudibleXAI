@@ -1,0 +1,18 @@
+# T3 (issue #14). The grid adds the masking model and the playback level (4 variants).
+experiment: t3-tagging
+grid: jobs/grid.yaml
+seed: 0
+data:
+  source: esc50
+  clip_list: data/clips/esc50_t3.csv
+masking:
+  n_fft: 512
+audibility:
+  visqol: true
+model:
+  name: ast
+  checkpoint: MIT/ast-finetuned-audioset-10-10-0.4593
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)
