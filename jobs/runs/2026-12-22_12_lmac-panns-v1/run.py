@@ -72,8 +72,9 @@ if __name__ == "__main__":
     print("largest difference of a logit:", difference, flush=True)
     assert difference < 0.01
     print("the downloads are complete", flush=True)
-    with torch.multiprocessing.get_context("spawn").Pool(2) as pool:
+    # A process keeps its GPU memory. Thus each run gets a new process, or two processes can meet on one GPU.
+    with torch.multiprocessing.get_context("spawn").Pool(2, maxtasksperchild=1) as pool:
         # A short run finds an error before the long run.
-        pool.starmap(run, [(i, True) for i in range(2)])
+        pool.starmap(run, [(i, True) for i in range(2)], chunksize=1)
         print("the short run is complete", flush=True)
-        pool.starmap(run, [(i, False) for i in range(2)])
+        pool.starmap(run, [(i, False) for i in range(2)], chunksize=1)
