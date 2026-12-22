@@ -28,3 +28,6 @@ mlartifacts/
 *.pt
 *.zip
 mlflow.db
+
+# The page and the audio of the ABX test (just abx makes them again)
+/abx/
