@@ -39,6 +39,29 @@ def output_change(a: np.ndarray, b: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
+def faithfulness(logits: np.ndarray, masked_in: np.ndarray, masked_out: np.ndarray) -> dict[str, float]:
+    """The faithfulness of an explanation, as L-MAC reports it (Paissan et al. 2024, section 3.1).
+
+    The three arrays (clips, classes) are the logits for the clip, for the part inside the mask and for the part
+    outside the mask. c is the decision for the clip, and p is its softmax probability.
+    - fidelity_in: the share of the clips with the same decision for the part inside. Larger is better.
+    - average_increase: the share of the clips with a larger p for the part inside. Larger is better.
+    - average_drop: the mean relative decrease of p for the part inside. Smaller is better.
+    - average_gain: the mean increase of p for the part inside, relative to 1 - p. Larger is better.
+    - faithfulness: the mean decrease of p for the part outside. Larger is better.
+    """
+    c = logits.argmax(axis=-1)
+    rows = np.arange(len(c))
+    p, p_in, p_out = (softmax(a)[rows, c] for a in (logits, masked_in, masked_out))
+    return {
+        "fidelity_in": float((masked_in.argmax(axis=-1) == c).mean()),
+        "average_increase": float((p_in > p).mean()),
+        "average_drop": float((np.maximum(p - p_in, 0) / p).mean()),
+        "average_gain": float((np.maximum(p_in - p, 0) / np.maximum(1 - p, 1e-12)).mean()),
+        "faithfulness": float((p - p_out).mean()),
+    }
+
+
 def between_clip_pairs(n: int, rng: np.random.Generator) -> np.ndarray:
     """A partner for each clip, never the clip itself: the next clip in a random cyclic order."""
     order = rng.permutation(n)

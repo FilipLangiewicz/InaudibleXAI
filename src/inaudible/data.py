@@ -4,12 +4,14 @@
 """
 
 import hashlib
+import io
 import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +33,10 @@ HSN_ANNOTATIONS = (f"{HSN_URL}/annotations.csv?download=1", "md5:0f300f5536784cc
 HSN_AUDIO = (f"{HSN_URL}/soundscape_data.zip?download=1", "md5:b7796e5e28d1f6b1a8bb16f0ba294c9d")
 BIRD_CLIP_S = 5  # The segments of BirdSet, and the length of an ESC-50 clip.
 
+# The noise of WHAM! (Wichern et al., 2019), CC BY-NC 4.0, 16 kHz. The archive has 18 GB. Thus we read only a part.
+WHAM_URL = "https://my-bucket-a8b4b49c25c811ee9a7e8bba05fa24c7.s3.amazonaws.com/wham_noise.zip"
+WHAM_ETAG = '"03385b2ed63d5db09252d04fe0889148-2170"'
+
 CACHE_DIR = Path.home() / ".cache" / "inaudible"
 
 
@@ -48,6 +54,20 @@ def make_esc50_list(
     first = ~clips.duplicated("category")
     clips["listen"] = (first & clips["category"].isin(listen_classes)).astype(int)
     return clips
+
+
+def make_lmac_list(meta_csv: str | Path, n_valid: int, seed: int) -> pd.DataFrame:
+    """All clips of folds 1 to 3 for the decoder of L-MAC, with at least n_valid clips for the validation.
+
+    Many clips can come from one recording of Freesound (src_file). All clips of a recording are in the same split.
+    """
+    clips = pd.read_csv(meta_csv)
+    clips = clips[clips["fold"].isin((1, 2, 3))].reset_index(drop=True)
+    sizes = clips["src_file"].value_counts(sort=False)
+    sizes = sizes.iloc[np.random.default_rng(seed).permutation(len(sizes))]
+    valid = sizes.index[: int((sizes.cumsum() < n_valid).sum()) + 1]
+    clips["split"] = np.where(clips["src_file"].isin(valid), "valid", "train")
+    return clips[["filename", "fold", "target", "category", "src_file", "split"]]
 
 
 def make_bird_list(annotations_csv: str | Path, n_clips: int, n_listen: int, seed: int) -> pd.DataFrame:
@@ -80,13 +100,14 @@ def make_bird_list(annotations_csv: str | Path, n_clips: int, n_listen: int, see
 def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
     """Download the clips into dest. A clip that exists already is not downloaded again."""
     dest.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for name in filenames:
-        path = dest / name
-        if not path.exists():
-            _download(f"{ESC50_URL}/audio/{name}", path)
-        paths.append(path)
-    return paths
+
+    def get(name: str) -> Path:
+        if not (dest / name).exists():
+            _download(f"{ESC50_URL}/audio/{name}", dest / name)
+        return dest / name
+
+    with ThreadPoolExecutor(16) as pool:
+        return list(pool.map(get, filenames))
 
 
 def download_hsn(filenames: list[str], dest: Path) -> list[Path]:
@@ -111,6 +132,65 @@ def download_hsn(filenames: list[str], dest: Path) -> list[Path]:
 
 
 DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn}
+
+
+class RemoteFile(io.RawIOBase):
+    """A file on a server that permits range requests. zipfile can read one member without the complete archive."""
+
+    def __init__(self, url: str, etag: str) -> None:
+        self.url, self.position = url, 0
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
+            if r.headers["ETag"] != etag:
+                raise ValueError(f"{url} changed: the ETag is {r.headers['ETag']}, expected {etag}")
+            self.size = int(r.headers["Content-Length"])
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self.position = offset + {io.SEEK_SET: 0, io.SEEK_CUR: self.position, io.SEEK_END: self.size}[whence]
+        return self.position
+
+    def readinto(self, buffer) -> int:  # type: ignore[no-untyped-def]
+        end = min(self.position + len(buffer), self.size)
+        if end <= self.position:
+            return 0
+        request = urllib.request.Request(self.url, headers={"Range": f"bytes={self.position}-{end - 1}"})
+        with urllib.request.urlopen(request, timeout=60) as r:
+            data = r.read()
+        buffer[: len(data)] = data
+        self.position += len(data)
+        return len(data)
+
+
+def download_wham_noise(n_files: int, seed: int, dest: Path, threads: int = 16) -> list[Path]:
+    """Download n_files random files of the training part of WHAM!. zipfile checks the CRC of each file."""
+    dest.mkdir(parents=True, exist_ok=True)
+
+    def open_archive() -> zipfile.ZipFile:
+        return zipfile.ZipFile(io.BufferedReader(RemoteFile(WHAM_URL, WHAM_ETAG), 1 << 20))
+
+    names = sorted(m for m in open_archive().namelist() if "/tr/" in m and m.endswith(".wav"))
+    chosen = [names[i] for i in np.sort(np.random.default_rng(seed).choice(len(names), n_files, replace=False))]
+
+    def get(part: list[str]) -> None:
+        # Each thread has its own archive, because the position in the file is not safe for threads.
+        with open_archive() as archive:
+            for name in part:
+                path = dest / Path(name).name
+                if not path.exists():
+                    path.with_suffix(".part").write_bytes(archive.read(name))
+                    path.with_suffix(".part").replace(path)
+
+    with ThreadPoolExecutor(threads) as pool:
+        list(pool.map(get, [chosen[i::threads] for i in range(threads)]))
+    return [dest / Path(name).name for name in chosen]
 
 
 def _download(url: str, path: Path, attempts: int = 5) -> None:
@@ -154,11 +234,13 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
 
 if __name__ == "__main__":
     lists = Path(__file__).resolve().parents[2] / "data" / "clips"
-    # The decoders of the listenable maps (issue #25) can use folds 1 to 3 for the training.
+    # The decoders of the listenable maps (issue #25) use folds 1 to 3 for the training.
     esc50 = make_esc50_list(f"{ESC50_URL}/meta/esc50.csv", 6, LISTEN_CLASSES, seed=0, folds=(4, 5))
     esc50.to_csv(lists / "esc50_t3.csv", index=False, lineterminator="\n")
     # All clips of folds 4 and 5, for a result that is not clear on 300 clips (docs/refuting_result.md).
     esc50 = make_esc50_list(f"{ESC50_URL}/meta/esc50.csv", 16, [], seed=0, folds=(4, 5))
     esc50.to_csv(lists / "esc50_t3_800.csv", index=False, lineterminator="\n")
+    lmac = make_lmac_list(f"{ESC50_URL}/meta/esc50.csv", 120, seed=0)
+    lmac.to_csv(lists / "esc50_lmac.csv", index=False, lineterminator="\n")
     birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 300, 10, seed=0)
     birds.to_csv(lists / "hsn_t3.csv", index=False, lineterminator="\n")

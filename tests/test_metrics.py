@@ -6,6 +6,7 @@ from inaudible.metrics import (
     bootstrap_ci,
     bootstrap_ratio_ci,
     confidence_drop,
+    faithfulness,
     js_divergence,
     output_change,
     within_control,
@@ -58,3 +59,14 @@ def test_within_control_needs_the_whole_interval_on_one_side_of_the_margin():
     assert within_control(0.01, 0.04, 0.05) == "within"
     assert within_control(0.06, 0.20, 0.05) == "outside"
     assert within_control(0.03, 0.07, 0.05) == "unclear"
+
+
+def test_faithfulness_of_a_perfect_and_of_an_empty_explanation():
+    logits = np.array([[3.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+    flat = np.zeros_like(logits)
+    perfect = faithfulness(logits, 2 * logits, flat)
+    assert perfect["fidelity_in"] == perfect["average_increase"] == 1
+    assert perfect["average_drop"] == 0 and perfect["average_gain"] > 0.5
+    empty = faithfulness(logits, flat - [[0, 0, 1]], logits)
+    assert empty["average_increase"] == empty["average_gain"] == empty["faithfulness"] == 0
+    assert empty["average_drop"] > 0.4 and perfect["faithfulness"] > 0.4

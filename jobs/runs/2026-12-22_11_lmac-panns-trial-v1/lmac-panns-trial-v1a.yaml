@@ -1,0 +1,18 @@
+# Issue #25, a trial: the time of an epoch and the first steps of the training. The decoder is not for the audit.
+experiment: t6-lmac
+seed: 0
+data:
+  clip_list: data/clips/esc50_lmac.csv  # ESC-50 folds 1 to 3
+  n_noise: 2000  # random files of the training part of WHAM!
+training:
+  epochs: 10  # the recipe of the authors: 200
+  batch_size: 16
+  lr: 0.0002
+  weight_decay: 0.000002
+  halve_from_epoch: 100
+  amp: true  # float16; v1a and v1b differ only in this value
+  loss_weights:
+    in: 4.0
+    out: 0.2
+    mask: 6.4  # the recipe has 0.4 and sums over the 16 clips of a batch
+n_listen: 5

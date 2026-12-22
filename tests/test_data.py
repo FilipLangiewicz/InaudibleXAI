@@ -55,5 +55,44 @@ def test_the_clip_lists_of_t3():
     more = pd.read_csv(PROJECT_DIR / "data/clips/esc50_t3_800.csv")
     assert len(more) == 800 and more["filename"].is_unique and set(more["fold"]) == {4, 5}
     assert set(esc50["filename"]) < set(more["filename"])
+    lmac = pd.read_csv(PROJECT_DIR / "data/clips/esc50_lmac.csv")
+    assert len(lmac) == 1200 and set(lmac["fold"]) == {1, 2, 3}
+    train, valid = (set(lmac[lmac["split"] == s]["src_file"]) for s in ("train", "valid"))
+    assert train and valid and not train & valid
     birds = pd.read_csv(PROJECT_DIR / "data/clips/hsn_t3.csv")
     assert len(birds) == 300 and birds["filename"].is_unique and birds["listen"].sum() == 10
+
+
+def test_wham_noise_comes_from_the_training_part(tmp_path, monkeypatch):
+    archive_file = tmp_path / "wham.zip"
+    with zipfile.ZipFile(archive_file, "w", zipfile.ZIP_DEFLATED) as archive:
+        for part in ("tr", "cv", "tt"):
+            for i in range(6):
+                archive.writestr(f"wham_noise/{part}/{part}{i}.wav", f"{part}{i}" * 1000)
+    monkeypatch.setattr(data, "RemoteFile", lambda url, etag: archive_file.open("rb", buffering=0))
+    paths = data.download_wham_noise(4, seed=0, dest=tmp_path / "noise", threads=2)
+    assert len({p.name for p in paths}) == 4
+    assert all(p.read_text() == p.stem * 1000 and p.stem.startswith("tr") for p in paths)
+    assert paths == data.download_wham_noise(4, seed=0, dest=tmp_path / "noise", threads=2)
+
+
+def test_remote_file_reads_ranges(monkeypatch):
+    content = bytes(range(200))
+
+    class Response(io.BytesIO):
+        headers = {"ETag": "x", "Content-Length": "200"}
+
+    def urlopen(request, timeout):
+        if request.get_method() == "HEAD":
+            return Response()
+        first, last = map(int, request.get_header("Range").removeprefix("bytes=").split("-"))
+        return Response(content[first : last + 1])
+
+    monkeypatch.setattr(data.urllib.request, "urlopen", urlopen)
+    f = io.BufferedReader(data.RemoteFile("http://host/file", "x"), 16)
+    f.seek(-10, io.SEEK_END)
+    assert f.read() == content[-10:]
+    f.seek(50)
+    assert f.read(60) == content[50:110]
+    with pytest.raises(ValueError, match="changed"):
+        data.RemoteFile("http://host/file", "y")

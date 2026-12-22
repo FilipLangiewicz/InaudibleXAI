@@ -40,19 +40,32 @@ class CNN14(nn.Module):
 
     def log_mel(self, waves: torch.Tensor) -> torch.Tensor:
         """(clips, samples) -> (clips, 1, frames, mel bands)"""
+        return self.power_to_log_mel(self.power(waves))
+
+    def power(self, waves: torch.Tensor) -> torch.Tensor:
+        """The power spectrum of the clips: (clips, samples) -> (clips, frames, lines)"""
         x = F.pad(waves[:, None], (WINDOW // 2, WINDOW // 2), mode="reflect")
         stft = self.spectrogram_extractor["stft"]
-        power = stft["conv_real"](x) ** 2 + stft["conv_imag"](x) ** 2
-        mel = power.transpose(1, 2) @ self.logmel_extractor["melW"]
+        return (stft["conv_real"](x) ** 2 + stft["conv_imag"](x) ** 2).transpose(1, 2)
+
+    def power_to_log_mel(self, power: torch.Tensor) -> torch.Tensor:
+        mel = power @ self.logmel_extractor["melW"]
         return 10 * torch.log10(mel.clamp(min=1e-10))[:, None]
 
     def forward(self, log_mel: torch.Tensor) -> torch.Tensor:
         """Log-mel spectrogram -> logits. The reference code returns the sigmoid of these logits."""
+        return self.forward_maps(log_mel)[0]
+
+    def forward_maps(self, log_mel: torch.Tensor) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        """The logits, and the output of the blocks 3 to 6 (clips, channels, frames, bands) for the decoder of L-MAC."""
         x = self.bn0(log_mel.transpose(1, 3)).transpose(1, 3)
+        maps = []
         for i in range(1, 7):
             x = getattr(self, f"conv_block{i}")(x)
             if i < 6:
                 x = F.avg_pool2d(x, 2)
+            if i >= 3:
+                maps.append(x)
         x = x.mean(dim=3)
         x = x.amax(dim=2) + x.mean(dim=2)
-        return self.fc_audioset(F.relu(self.fc1(x)))
+        return self.fc_audioset(F.relu(self.fc1(x))), maps
