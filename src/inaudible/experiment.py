@@ -16,6 +16,7 @@ import json
 import platform
 import subprocess
 import time
+from dataclasses import dataclass
 from math import gcd
 from pathlib import Path
 
@@ -25,7 +26,7 @@ import soundfile as sf
 import yaml
 from scipy.signal import resample_poly
 
-from inaudible.data import download_esc50, read_audio
+from inaudible.data import DOWNLOADS, read_audio
 from inaudible.deletion import delete_random, delete_subthreshold, noise_to_mask, resynthesize, visqol_mos
 from inaudible.masking import build_masking
 from inaudible.metrics import between_clip_pairs, bootstrap_ci, bootstrap_ratio_ci, output_change, within_control
@@ -74,12 +75,17 @@ def expand_grid(cfg: dict, grid: dict[str, list]) -> list[dict]:
 
 
 def load_variants(codename: str) -> list[dict]:
-    """Load a job config. If it has the key "grid" (a file in the project), return one config for each variant."""
+    """Load a job config. If it has the key "grid", return one config for each variant.
+
+    The grid is a file in the project (jobs/grid.yaml). A check outside the shared grid has its values in the config.
+    """
     cfg = load_config(codename)
-    grid_file = cfg.pop("grid", None)
-    if grid_file is None:
+    grid = cfg.pop("grid", None)
+    if grid is None:
         return [cfg]
-    return expand_grid(cfg, yaml.safe_load((PROJECT_DIR / grid_file).read_text()))
+    if isinstance(grid, str):
+        grid = yaml.safe_load((PROJECT_DIR / grid).read_text())
+    return expand_grid(cfg, grid)
 
 
 def _commit() -> str:
@@ -104,20 +110,55 @@ def _resample(x: np.ndarray, sr: int, target: int) -> np.ndarray:
     return np.asarray(resample_poly(x, target // g, sr // g))
 
 
-def process_clips(cfg: dict, paths: list[Path], listen: list[bool], out_dir: Path, target_sr: int):
-    """Apply all conditions to each clip. Returns the waveforms at target_sr and a table of audio statistics."""
+def playback_level(x: np.ndarray, masking: dict) -> tuple[float, float]:
+    """The SPL of a full-scale sine and the SPL of the clip.
+
+    playback_db gives one calibration for all clips. clip_level_db gives each clip the same SPL instead, as a listener
+    who sets the volume for each clip. The samples do not change, thus the input of the models stays the same.
+    """
+    if ("playback_db" in masking) == ("clip_level_db" in masking):
+        raise ValueError("the section masking needs playback_db or clip_level_db, but not the two")
+    # A full-scale sine has a mean square of 0.5.
+    level_dbfs = float(10 * np.log10(max(np.mean(x**2), 1e-20) / 0.5))
+    playback_db = masking["playback_db"] if "playback_db" in masking else masking["clip_level_db"] - level_dbfs
+    return playback_db, playback_db + level_dbfs
+
+
+AUDIO_SECTIONS = ["seed", "data", "masking", "audibility"]
+
+
+@dataclass
+class ProcessedAudio:
+    """The clips of one variant after all conditions. The models of one task can share it."""
+
+    settings: dict  # The sections of the config that change the audio.
+    clips: pd.DataFrame
+    waves: dict[str, list[np.ndarray]]  # condition -> clips, at the sample rate of each clip
+    sample_rates: list[int]
+    stats: pd.DataFrame
+    seconds: float
+
+
+def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
+    """Apply all conditions to each clip, and write the files of the listening test into out_dir."""
+    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
+    if cfg["data"].get("n_clips"):
+        clips = clips.iloc[: cfg["data"]["n_clips"]].reset_index(drop=True)
+    paths = DOWNLOADS[cfg["data"].get("source", "esc50")](clips["filename"].tolist(), audio_dir)
     mcfg = cfg["masking"]
     use_visqol = cfg.get("audibility", {}).get("visqol", False)
     rng = np.random.default_rng(cfg["seed"])
     waves: dict[str, list[np.ndarray]] = {c: [] for c in ["original", *CONDITIONS]}
+    sample_rates = []
     rows = []
     t0 = time.time()
-    for i, (path, is_listen) in enumerate(zip(paths, listen, strict=True)):
+    for i, (path, is_listen) in enumerate(zip(paths, clips["listen"].astype(bool), strict=True)):
         if i % 10 == 0:
             # The Kaggle log shows only the output that a process flushes.
             print(f"{cfg.get('codename', '')}: clip {i}/{len(paths)}, {time.time() - t0:.0f} s", flush=True)
         x, sr = read_audio(path)
-        model = build_masking(mcfg["model"], sr, mcfg["n_fft"], mcfg["playback_db"])
+        playback_db, clip_db = playback_level(x, mcfg)
+        model = build_masking(mcfg["model"], sr, mcfg["n_fft"], playback_db)
         res = delete_subthreshold(x, model)
         versions = {
             "original": x,
@@ -127,8 +168,8 @@ def process_clips(cfg: dict, paths: list[Path], listen: list[bool], out_dir: Pat
         }
         row = {
             "filename": path.name,
-            # A full-scale sine has a mean square of 0.5 and the level playback_db.
-            "clip_spl_db": mcfg["playback_db"] + 10 * np.log10(max(np.mean(x**2), 1e-20) / 0.5),
+            "playback_db": playback_db,
+            "clip_spl_db": clip_db,
             "fraction_bins_deleted": res.fraction_bins_deleted,
             "fraction_energy_deleted": res.fraction_energy_deleted,
         }
@@ -139,7 +180,8 @@ def process_clips(cfg: dict, paths: list[Path], listen: list[bool], out_dir: Pat
                 row[f"visqol_{c}"] = visqol_mos(x, versions[c], sr)
         rows.append(row)
         for c, w in versions.items():
-            waves[c].append(_resample(w, sr, target_sr))
+            waves[c].append(w)
+        sample_rates.append(sr)
         if is_listen:
             ldir = out_dir / "listening"
             ldir.mkdir(parents=True, exist_ok=True)
@@ -151,7 +193,8 @@ def process_clips(cfg: dict, paths: list[Path], listen: list[bool], out_dir: Pat
                 ("random", versions["random_deletion"]),
             ]:
                 sf.write(ldir / f"{stem}_{name}.wav", w, sr, subtype="FLOAT")
-    return waves, pd.DataFrame(rows)
+    settings = {k: copy.deepcopy(cfg.get(k)) for k in AUDIO_SECTIONS}
+    return ProcessedAudio(settings, clips, waves, sample_rates, pd.DataFrame(rows), time.time() - t0)
 
 
 def run_experiment(
@@ -160,13 +203,19 @@ def run_experiment(
     audio_dir: Path,
     device: str = "cuda",
     model: AudioClassifier | None = None,
+    audio: ProcessedAudio | None = None,
 ) -> dict:
-    """Run the full pipeline and write the results into out_dir. Returns the summary metrics."""
+    """Run the full pipeline and write the results into out_dir. Returns the summary metrics.
+
+    The deletion and ViSQOL take most of the time, and they do not depend on the model. Thus a job with many
+    models can call process_clips() one time for each variant and give the result as audio.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
-    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
-    if cfg["data"].get("n_clips"):
-        clips = clips.iloc[: cfg["data"]["n_clips"]].reset_index(drop=True)
-    paths = download_esc50(clips["filename"].tolist(), audio_dir)
+    if audio is None:
+        audio = process_clips(cfg, out_dir, audio_dir)
+    if audio.settings != {k: cfg.get(k) for k in AUDIO_SECTIONS}:
+        raise ValueError(f"the audio has different settings than the config of {cfg.get('codename')}")
+    clips, audio_stats = audio.clips, audio.stats
 
     t0 = time.time()
     if model is None:
@@ -174,11 +223,10 @@ def run_experiment(
     t_model_load = time.time() - t0
 
     t0 = time.time()
-    waves, audio_stats = process_clips(cfg, paths, clips["listen"].astype(bool).tolist(), out_dir, model.sample_rate)
-    t_deletion = time.time() - t0
-
-    t0 = time.time()
-    logits = {c: model.logits(w) for c, w in waves.items()}
+    logits = {
+        c: model.logits([_resample(w, sr, model.sample_rate) for w, sr in zip(waves, audio.sample_rates, strict=True)])
+        for c, waves in audio.waves.items()
+    }
     t_inference = time.time() - t0
 
     rng = np.random.default_rng(cfg["seed"] + 1)
@@ -223,7 +271,7 @@ def run_experiment(
     metrics.update(
         {
             "time.model_load_s": t_model_load,
-            "time.deletion_s": t_deletion,
+            "time.deletion_s": audio.seconds,
             "time.inference_s": t_inference,
             "n_clips": len(clips),
         }

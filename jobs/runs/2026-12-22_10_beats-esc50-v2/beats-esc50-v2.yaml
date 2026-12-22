@@ -1,0 +1,19 @@
+# T3 (issue #14). The one variant of beats-esc50-v1 with the verdict "not clear", on 800 clips (docs/refuting_result.md).
+experiment: t3-tagging
+grid:
+  masking.model: [lin_abdulla]
+  masking.playback_db: [92.0]
+seed: 0
+data:
+  source: esc50
+  clip_list: data/clips/esc50_t3_800.csv
+masking:
+  n_fft: 512
+audibility:
+  visqol: false  # beats-esc50-v1 has ViSQOL for this variant, and the verdict does not use it
+model:
+  name: beats
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)

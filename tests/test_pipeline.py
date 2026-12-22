@@ -126,6 +126,36 @@ def test_load_variants(tmp_path, monkeypatch):
     assert len(experiment.load_variants("smoke")) == 4
     assert all("grid" not in v for v in experiment.load_variants("smoke"))
     assert experiment.load_variants("single") == [{**cfg, "codename": "single"}]
+    (job / "check.yaml").write_text(yaml.safe_dump({**cfg, "grid": {"masking.model": ["mpeg1", "lin_abdulla"]}}))
+    assert [v["codename"] for v in experiment.load_variants("check")] == ["check-mpeg1", "check-lin_abdulla"]
+
+
+def test_clip_level_gives_each_clip_the_same_spl(tmp_path, audio_dir):
+    x, sr = sf.read(audio_dir / "clip0.wav")
+    sf.write(audio_dir / "clip0.wav", 0.01 * x, sr, subtype="FLOAT")
+    cfg = base_config()
+    cfg["masking"].update({"model": "mpeg1", "clip_level_db": 65.0})
+    audio = experiment.process_clips(cfg, tmp_path / "out", audio_dir)
+    assert np.allclose(audio.stats["clip_spl_db"], 65.0)
+    # The models get the samples of the file. Only the masking threshold uses the level.
+    assert np.array_equal(audio.waves["original"][0], sf.read(audio_dir / "clip0.wav")[0])
+    # A sine with full scale has the level playback_db.
+    sine = np.sin(2 * np.pi * 1000 * np.arange(sr) / sr)
+    assert experiment.playback_level(sine, {"playback_db": 96.0}) == pytest.approx((96.0, 96.0), abs=1e-3)
+    cfg["masking"]["playback_db"] = 96.0
+    with pytest.raises(ValueError, match="playback_db or clip_level_db"):
+        experiment.process_clips(cfg, tmp_path / "out", audio_dir)
+
+
+def test_clip_level_does_not_depend_on_the_gain_of_the_recorder():
+    loud = 0.1 * np.random.default_rng(0).standard_normal(44100)
+    audible = []
+    for x in (loud, 0.01 * loud):
+        playback_db, clip_db = experiment.playback_level(x, {"clip_level_db": 65.0})
+        assert clip_db == pytest.approx(65.0)
+        model = experiment.build_masking("mpeg1", 44100, 512, playback_db)
+        audible.append(experiment.delete_subthreshold(x, model).audible)
+    assert (audible[0] == audible[1]).mean() > 0.999
 
 
 def test_mlflow_records_each_variant(tmp_path, audio_dir):
@@ -146,3 +176,15 @@ def test_mlflow_records_each_variant(tmp_path, audio_dir):
     )
     assert set(runs["tags.job"]) == {"smoke"}
     assert set(runs["params.masking.playback_db"]) == {"96.0", "92.0"}
+
+
+def test_models_can_share_the_processed_audio(tmp_path, audio_dir):
+    cfg = base_config()
+    cfg["masking"].update({"model": "lin_abdulla", "playback_db": 96.0})
+    audio = experiment.process_clips(cfg, tmp_path / "audio_out", audio_dir)
+    alone = experiment.run_experiment(cfg, tmp_path / "alone", audio_dir, "cpu", BandEnergyModel())
+    shared = experiment.run_experiment(cfg, tmp_path / "shared", audio_dir, "cpu", BandEnergyModel(), audio)
+    assert {k: v for k, v in alone.items() if "time" not in k} == {k: v for k, v in shared.items() if "time" not in k}
+    cfg["masking"]["playback_db"] = 92.0
+    with pytest.raises(ValueError, match="different settings"):
+        experiment.run_experiment(cfg, tmp_path / "other", audio_dir, "cpu", BandEnergyModel(), audio)

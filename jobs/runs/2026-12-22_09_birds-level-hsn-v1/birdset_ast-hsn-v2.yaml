@@ -1,0 +1,19 @@
+# T3 (issue #14), a sensitivity check outside jobs/grid.yaml: each clip has the same level (docs/refuting_result.md).
+experiment: t3-birds
+grid:
+  masking.model: [mpeg1, lin_abdulla]
+seed: 0
+data:
+  source: hsn
+  clip_list: data/clips/hsn_t3.csv
+masking:
+  n_fft: 512
+  clip_level_db: 65.0  # SPL of each clip
+audibility:
+  visqol: true
+model:
+  name: birdset_ast
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)

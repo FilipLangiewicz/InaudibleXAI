@@ -33,6 +33,14 @@ BEATS_WEIGHTS = (
     "172e4071a2912392d9151c70750b9a12f55fc54e/BEATs_iter3_plus_AS2M_finetuned_on_AS2M_cpt2.pt",
     "sha256:e5815275a04b6885e7b8af63d120b29bffae2cd2225cf4915e1ec6d819d3022c",
 )
+BIRDNET_URL = "https://zenodo.org/records/24362980/files/BirdNET%2B_V3.0_Global_12K"
+BIRDNET_WEIGHTS = (
+    f"{BIRDNET_URL}_FP32.pt?download=1",
+    "sha256:c9bb4b9a9626d88b4f4ba2b2ee615b7339a310f21855d2ee246507c718c1e35e",
+)
+BIRDNET_LABELS = (f"{BIRDNET_URL}_Labels.csv?download=1", "md5:bb25847af8a581e1382081382f01e762")
+BIRDSET_AST = ("DBD-research-group/AST-BirdSet-XCL", "0424378a3439af32af24f9a208f015b9e3f3bcb5")
+BIRDSET_WAV2VEC2 = ("DBD-research-group/Wav2Vec2-Base-BirdSet-XCL", "0fe3f770e04e9b54282d48347571dc69934c32ec")
 
 
 class AudioClassifier(Protocol):
@@ -162,12 +170,111 @@ class BEATsClassifier(TorchClassifier):
         return self.model.predictor(x).mean(dim=1)
 
 
+def _zero_mean_unit_variance(x: Any) -> Any:
+    """The normalization of each clip in BirdSet ("instance_normalization")."""
+    return (x - x.mean(dim=1, keepdim=True)) / (x.var(dim=1, keepdim=True) + 1e-7).sqrt()
+
+
+class BirdSetASTClassifier(TorchClassifier):
+    """AST of BirdSet, trained on Xeno-Canto (XCL, 32 kHz).
+
+    The checkpoint has no feature extractor. The values come from the configs of DBD-research-group/BirdSet
+    (commit 86a0777c, configs/datamodule/transforms/preprocessing and birdset_neurips24/HSN/LT/ast.yaml).
+    """
+
+    sample_rate = 32000
+    n_frames = 1024
+    floor_db = 80.0
+    mean, std = -4.268, 4.569
+
+    def __init__(self, device: str = "cuda", batch_size: int = 16) -> None:
+        from torchaudio.transforms import MelSpectrogram
+        from transformers import ASTForAudioClassification
+
+        super().__init__(device, batch_size)
+        self.name, revision = BIRDSET_AST
+        self.model = ASTForAudioClassification.from_pretrained(self.name, revision=revision).to(device).eval()
+        self.labels = [self.model.config.id2label[i] for i in range(self.model.config.num_labels)]
+        self.mel = MelSpectrogram(self.sample_rate, n_fft=1024, hop_length=320, n_mels=128).to(device)
+
+    def features(self, batch: np.ndarray) -> Any:
+        x = _zero_mean_unit_variance(self.torch.from_numpy(batch).to(self.device))
+        db = 10 * self.mel(x).clamp(min=1e-10).log10()
+        # The code of BirdSet uses the maximum of the batch. Here a clip does not depend on the other clips.
+        db = self.torch.maximum(db, db.amax(dim=(1, 2), keepdim=True) - self.floor_db)
+        db = self.torch.nn.functional.pad(db, (0, self.n_frames - db.shape[2]), value=-self.floor_db)
+        return ((db - self.mean) / self.std).transpose(1, 2)
+
+    def forward(self, features: Any) -> Any:
+        return self.model(features).logits
+
+
+class BirdSetWav2Vec2Classifier(TorchClassifier):
+    """Wav2Vec2 of BirdSet, trained on Xeno-Canto (XCL, 16 kHz). The features are the normalized waveform."""
+
+    sample_rate = 16000
+
+    def __init__(self, device: str = "cuda", batch_size: int = 16) -> None:
+        from transformers import Wav2Vec2ForSequenceClassification
+
+        super().__init__(device, batch_size)
+        self.name, revision = BIRDSET_WAV2VEC2
+        self.model = Wav2Vec2ForSequenceClassification.from_pretrained(self.name, revision=revision).to(device).eval()
+        self.labels = [self.model.config.id2label[i] for i in range(self.model.config.num_labels)]
+
+    def features(self, batch: np.ndarray) -> Any:
+        return _zero_mean_unit_variance(self.torch.from_numpy(batch).to(self.device))
+
+    def forward(self, features: Any) -> Any:
+        return self.model(features).logits
+
+
+class BirdNETClassifier(TorchClassifier):
+    """BirdNET+ V3.0 (32 kHz, each clip length), the TorchScript file of the authors (Apache 2.0)."""
+
+    name = "birdnet-v3.0.1-global-12k"
+    sample_rate = 32000
+
+    def __init__(self, device: str = "cuda", batch_size: int = 16) -> None:
+        super().__init__(device, batch_size)
+        self.model = self.torch.jit.load(fetch(*BIRDNET_WEIGHTS), map_location=device).eval()
+        # The codes are the same codes as in the annotations. The sound classes that are not animals have no code.
+        labels = pd.read_csv(fetch(*BIRDNET_LABELS))
+        self.labels = labels["ebird_code"].fillna(labels["common_name"]).tolist()
+
+    def features(self, batch: np.ndarray) -> Any:
+        return self.model.preprocess(self.torch.from_numpy(batch).to(self.device))
+
+    def forward(self, features: Any) -> Any:
+        """The steps of the authors after the spectrogram, without the last sigmoid: three heads and their weights."""
+        m = self.model
+        maps = m.encoder(features)
+        logits = m.w0 * m.head(m.global_pool(maps))
+        for weight, pool, fc, block in [
+            (m.w1, m.gem_pool_time, m.fc1, m.att_block),
+            (m.w2, m.gem_pool_freq, m.fc2, m.att_block2),
+        ]:
+            x = pool(maps)
+            x = m._pool1d_max(x) + m._pool1d_avg(x)
+            x = fc(x.transpose(1, 2)).relu().transpose(1, 2)
+            attention, classes = block(x)
+            logits = logits + weight * (attention * classes).sum(dim=2)
+        return logits
+
+
+ADAPTERS = {
+    "panns": PANNsClassifier,
+    "beats": BEATsClassifier,
+    "birdnet": BirdNETClassifier,
+    "birdset_ast": BirdSetASTClassifier,
+    "birdset_wav2vec2": BirdSetWav2Vec2Classifier,
+}
+
+
 def build_model(cfg: dict, device: str) -> AudioClassifier:
     batch_size = cfg.get("batch_size", 16)
     if cfg["name"] == "ast":
         return ASTClassifier(cfg["checkpoint"], device, batch_size)
-    if cfg["name"] == "panns":
-        return PANNsClassifier(device, batch_size)
-    if cfg["name"] == "beats":
-        return BEATsClassifier(device, batch_size)
+    if cfg["name"] in ADAPTERS:
+        return ADAPTERS[cfg["name"]](device, batch_size)
     raise ValueError(f"unknown model {cfg['name']}")
