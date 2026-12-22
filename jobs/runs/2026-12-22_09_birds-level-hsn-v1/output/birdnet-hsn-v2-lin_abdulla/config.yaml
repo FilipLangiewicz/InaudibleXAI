@@ -1,0 +1,21 @@
+experiment: t3-birds
+seed: 0
+data:
+  source: hsn
+  clip_list: data/clips/hsn_t3.csv
+masking:
+  n_fft: 512
+  clip_level_db: 65.0
+  model: lin_abdulla
+audibility:
+  visqol: true
+model:
+  name: birdnet
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: birdnet-hsn-v2-lin_abdulla
+job: birdnet-hsn-v2
+variant:
+  masking.model: lin_abdulla
