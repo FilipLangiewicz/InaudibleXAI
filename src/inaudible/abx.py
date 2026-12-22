@@ -26,7 +26,7 @@ from inaudible.masking import build_masking
 
 CONTROL_OFFSET_DB = 20.0
 TONE_DBFS = -20.0
-N_FFT = 2048
+N_FFT = 512  # The value of all jobs.
 
 
 def delete_below(x: np.ndarray, sample_rate: int, model: str, playback_db: float, offset_db: float) -> np.ndarray:

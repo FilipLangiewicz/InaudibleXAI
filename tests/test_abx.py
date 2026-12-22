@@ -30,7 +30,7 @@ def paths(tmp_path):
 
 def test_zero_offset_is_the_deletion_of_the_project():
     x = clip(0)
-    expected = delete_subthreshold(x, build_masking("mpeg1", SR, 2048, 96.0)).deleted
+    expected = delete_subthreshold(x, build_masking("mpeg1", SR, 512, 96.0)).deleted
     assert np.array_equal(delete_below(x, SR, "mpeg1", 96.0, 0.0), expected)
 
 
