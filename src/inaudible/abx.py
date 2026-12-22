@@ -24,7 +24,7 @@ from inaudible.data import download_esc50, read_audio
 from inaudible.deletion import analyze, synthesize
 from inaudible.masking import build_masking
 
-CONTROL_OFFSET_DB = 20.0
+CONTROL_OFFSET_DB = 6.0
 TONE_DBFS = -20.0
 N_FFT = 512  # The value of all jobs.
 
