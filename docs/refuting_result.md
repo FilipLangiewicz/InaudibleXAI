@@ -42,6 +42,12 @@ The job `ast-esc50-v4abcdef` tested the levels 86, 76 and 66 dB. These levels ar
 - They have no source in the literature.
 - The team saw their results before the decision. A level that we select for its large effect makes the test biased.
 
+The bird clips have a separate check with one level for each clip:
+
+- The bird clips are quiet. With the common calibration at 96 dB, their mean level is 42 dB SPL, and the mean level of the ESC-50 clips is 75 dB SPL.
+- The gain of a field recorder is arbitrary, and a listener can increase the volume. Thus a job sets the level of each clip to 65 dB SPL (config key `masking.clip_level_db`). This is near the level of a conversation. The input of the models does not change.
+- We decided on this check on 2026-12-22, after the first results of the birds. The value 65 dB has no source in the bird literature. Thus this check is a sensitivity check. The main results use the two levels of the grid.
+
 The two masking models (config key `masking.model`):
 
 | Name | Model | Source |
@@ -79,6 +85,9 @@ The card does not give a number for "within the between-clip control". The team 
    - If the upper limit is below 5 %, the deletion change is within the between-clip control (the refuting result for this pair).
    - If the lower limit is above 5 %, the deletion change is outside the between-clip control (H1 for this pair).
    - In all other cases, the result is not clear. Then we add clips.
+5. We add clips only one time. We fix the number of clips before the second run. The verdict of the second run is final, also if it is "not clear". If we add clips until the verdict is clear, the verdict is biased.
+
+We added step 5 on 2026-12-22. The first case is BEATs with `lin_abdulla` at 92 dB: 5.4 % [4.0, 7.0] on 300 clips. The second run uses the 800 clips of ESC-50 folds 4 and 5.
 
 The margin of 5 % is a decision of the team. It is the same value as in the first version of this file. The rows `deletion_vs_between` of `summary.csv` give the ratio, its interval and the verdict.
 

@@ -52,5 +52,8 @@ def test_download_hsn_cuts_the_correct_samples(tmp_path, monkeypatch):
 def test_the_clip_lists_of_t3():
     esc50 = pd.read_csv(PROJECT_DIR / "data/clips/esc50_t3.csv")
     assert len(esc50) == 300 and set(esc50["fold"]) == {4, 5} and set(esc50["category"].value_counts()) == {6}
+    more = pd.read_csv(PROJECT_DIR / "data/clips/esc50_t3_800.csv")
+    assert len(more) == 800 and more["filename"].is_unique and set(more["fold"]) == {4, 5}
+    assert set(esc50["filename"]) < set(more["filename"])
     birds = pd.read_csv(PROJECT_DIR / "data/clips/hsn_t3.csv")
     assert len(birds) == 300 and birds["filename"].is_unique and birds["listen"].sum() == 10

@@ -25,7 +25,18 @@ for cfg in load_variants("ast-esc50-v5"):
     run_experiment(cfg, Path(f"/kaggle/working/{cfg['codename']}"), audio_dir, device)
 ```
 
+A check outside the shared grid has its own values in the job config, for example `grid: {masking.model: [mpeg1, lin_abdulla]}`. The key `masking.clip_level_db` gives each clip the same SPL. It replaces `masking.playback_db`.
+
 The codename of a variant is `<codename>-<model>-<level>`, for example `ast-esc50-v5-lin_abdulla-92`. The `config.yaml` of each variant has the key `variant` with its grid values. `just fetch` records each variant as one MLflow run, with the tags `job` and `variant`.
+
+## The commit of a job
+
+`environment.json` has the commit of each run. On 2026-12-22, we removed an agent session with the text of papers from the history of the branch `t3-tagging-birds`. Thus two commits have a new hash. The folders `src`, `data` and `jobs` of the old and the new commit are the same.
+
+| Job | Commit in `environment.json` | Commit in the repository |
+|---|---|---|
+| tagging-esc50-v1 | `4f07886` | `987b204` |
+| birds-hsn-v1 | `10197af` | `8130b6e` |
 
 ## The jobs
 
@@ -41,3 +52,5 @@ Status values: to run, waiting for another job, queued, running, complete, faile
 | 2026-12-22 | adapters-hsn-v1 | `2026-12-22_06_adapters-hsn-v1` | [inaudiblexai-adapters-hsn-v1](https://www.kaggle.com/code/rozaliachojnacka/inaudiblexai-adapters-hsn-v1) | T3 (issue #14): a check of the adapters of BirdNET, AST-BirdSet and Wav2Vec2-BirdSet on the 300 bird clips, on the CPU. The annotated species is the first of the species of the list in 72 % (BirdNET), 59 % (AST) and 52 % (Wav2Vec2) of the clips. Chance: 6 %. The BirdNET adapter agrees with the complete model (difference 2e-7). The clips are quiet: the median level is -56.5 dBFS. 26 min. | complete |
 | 2026-12-22 | tagging-esc50-v1 | `2026-12-22_07_tagging-esc50-v1` | [inaudiblexai-tagging-esc50-v1](https://www.kaggle.com/code/rozaliachojnacka/inaudiblexai-tagging-esc50-v1) | T3 (issue #14). Sound tagging: AST, PANNs and BEATs on 300 ESC-50 clips, 4 variants, with ViSQOL. Deletion vs between clips (JS) at 96 / 92 dB. mpeg1: AST 14.0 / 14.4 %, PANNs 14.2 / 14.8 %, BEATs 22.4 / 23.3 %, all outside. lin_abdulla: AST 1.2 / 1.6 % within, PANNs 2.5 / 3.0 % within, BEATs 3.4 % within / 5.4 % [4.0, 7.0] not clear. Resynthesis: 0.0 %. 52 min on T4 x2. | complete |
 | 2026-12-22 | birds-hsn-v1 | `2026-12-22_08_birds-hsn-v1` | [inaudiblexai-birds-hsn-v1](https://www.kaggle.com/code/rozaliachojnacka/inaudiblexai-birds-hsn-v1) | T3 (issue #14). Birds: BirdNET, AST-BirdSet and Wav2Vec2-BirdSet on 300 clips of the High Sierras set, 4 variants, with ViSQOL. Deletion vs between clips (JS) at 96 / 92 dB, all outside. mpeg1: BirdNET 35 / 36 %, AST 75 / 80 %, Wav2Vec2 81 / 91 %. lin_abdulla: BirdNET 9 / 14 %, AST 28 / 44 %, Wav2Vec2 13 / 35 %. The clips are quiet (mean level 42 dB SPL at 96 dB), thus the deletion removes 55 to 77 % of the energy. Resynthesis: 0.0 %. | complete |
+| 2026-12-22 | birds-level-hsn-v1 | `2026-12-22_09_birds-level-hsn-v1` | [inaudiblexai-birds-level-hsn-v1](https://www.kaggle.com/code/rozaliachojnacka/inaudiblexai-birds-level-hsn-v1) | T3 (issue #14), sensitivity check: the birds of birds-hsn-v1, but each clip has the level 65 dB SPL. Two variants (mpeg1, lin_abdulla), with ViSQOL. | to run |
+| 2026-12-22 | beats-esc50-v2 | `2026-12-22_10_beats-esc50-v2` | [inaudiblexai-beats-esc50-v2](https://www.kaggle.com/code/rozaliachojnacka/inaudiblexai-beats-esc50-v2) | T3 (issue #14): BEATs with lin_abdulla at 92 dB on 800 ESC-50 clips. The verdict on 300 clips was not clear. The verdict of this job is final. | to run |

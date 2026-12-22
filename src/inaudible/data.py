@@ -84,7 +84,7 @@ def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
     for name in filenames:
         path = dest / name
         if not path.exists():
-            urllib.request.urlretrieve(f"{ESC50_URL}/audio/{name}", path)
+            _download(f"{ESC50_URL}/audio/{name}", path)
         paths.append(path)
     return paths
 
@@ -157,5 +157,8 @@ if __name__ == "__main__":
     # The decoders of the listenable maps (issue #25) can use folds 1 to 3 for the training.
     esc50 = make_esc50_list(f"{ESC50_URL}/meta/esc50.csv", 6, LISTEN_CLASSES, seed=0, folds=(4, 5))
     esc50.to_csv(lists / "esc50_t3.csv", index=False, lineterminator="\n")
+    # All clips of folds 4 and 5, for a result that is not clear on 300 clips (docs/refuting_result.md).
+    esc50 = make_esc50_list(f"{ESC50_URL}/meta/esc50.csv", 16, [], seed=0, folds=(4, 5))
+    esc50.to_csv(lists / "esc50_t3_800.csv", index=False, lineterminator="\n")
     birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 300, 10, seed=0)
     birds.to_csv(lists / "hsn_t3.csv", index=False, lineterminator="\n")

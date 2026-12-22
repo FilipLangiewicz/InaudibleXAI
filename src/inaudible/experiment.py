@@ -75,12 +75,17 @@ def expand_grid(cfg: dict, grid: dict[str, list]) -> list[dict]:
 
 
 def load_variants(codename: str) -> list[dict]:
-    """Load a job config. If it has the key "grid" (a file in the project), return one config for each variant."""
+    """Load a job config. If it has the key "grid", return one config for each variant.
+
+    The grid is a file in the project (jobs/grid.yaml). A check outside the shared grid has its values in the config.
+    """
     cfg = load_config(codename)
-    grid_file = cfg.pop("grid", None)
-    if grid_file is None:
+    grid = cfg.pop("grid", None)
+    if grid is None:
         return [cfg]
-    return expand_grid(cfg, yaml.safe_load((PROJECT_DIR / grid_file).read_text()))
+    if isinstance(grid, str):
+        grid = yaml.safe_load((PROJECT_DIR / grid).read_text())
+    return expand_grid(cfg, grid)
 
 
 def _commit() -> str:
@@ -103,6 +108,20 @@ def _resample(x: np.ndarray, sr: int, target: int) -> np.ndarray:
         return x
     g = gcd(sr, target)
     return np.asarray(resample_poly(x, target // g, sr // g))
+
+
+def playback_level(x: np.ndarray, masking: dict) -> tuple[float, float]:
+    """The SPL of a full-scale sine and the SPL of the clip.
+
+    playback_db gives one calibration for all clips. clip_level_db gives each clip the same SPL instead, as a listener
+    who sets the volume for each clip. The samples do not change, thus the input of the models stays the same.
+    """
+    if ("playback_db" in masking) == ("clip_level_db" in masking):
+        raise ValueError("the section masking needs playback_db or clip_level_db, but not the two")
+    # A full-scale sine has a mean square of 0.5.
+    level_dbfs = float(10 * np.log10(max(np.mean(x**2), 1e-20) / 0.5))
+    playback_db = masking["playback_db"] if "playback_db" in masking else masking["clip_level_db"] - level_dbfs
+    return playback_db, playback_db + level_dbfs
 
 
 AUDIO_SECTIONS = ["seed", "data", "masking", "audibility"]
@@ -138,7 +157,8 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
             # The Kaggle log shows only the output that a process flushes.
             print(f"{cfg.get('codename', '')}: clip {i}/{len(paths)}, {time.time() - t0:.0f} s", flush=True)
         x, sr = read_audio(path)
-        model = build_masking(mcfg["model"], sr, mcfg["n_fft"], mcfg["playback_db"])
+        playback_db, clip_db = playback_level(x, mcfg)
+        model = build_masking(mcfg["model"], sr, mcfg["n_fft"], playback_db)
         res = delete_subthreshold(x, model)
         versions = {
             "original": x,
@@ -148,8 +168,8 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
         }
         row = {
             "filename": path.name,
-            # A full-scale sine has a mean square of 0.5 and the level playback_db.
-            "clip_spl_db": mcfg["playback_db"] + 10 * np.log10(max(np.mean(x**2), 1e-20) / 0.5),
+            "playback_db": playback_db,
+            "clip_spl_db": clip_db,
             "fraction_bins_deleted": res.fraction_bins_deleted,
             "fraction_energy_deleted": res.fraction_energy_deleted,
         }
