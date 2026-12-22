@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import soundfile as sf
 import torch
+import yaml
 from torch import nn
 from torch.nn import functional as F
 
@@ -150,7 +151,11 @@ def random_noise(noise: list[np.ndarray], n: int, length: int, rng: np.random.Ge
 
 @torch.no_grad()
 def evaluate(lmac: LMAC, waves: np.ndarray, batch_size: int, weights: dict[str, float], seed: int) -> dict[str, float]:
-    """The loss and the faithfulness of the masks. The control "random" has the same bins in random order."""
+    """The loss and the faithfulness of the masks, and the same for two controls with the same mean of each mask.
+
+    - random: the bins of the mask in random order.
+    - uniform: one value for all bins. It only makes the clip quieter, thus it explains nothing.
+    """
     device = next(lmac.decoder.parameters()).device
     lmac.decoder.eval()
     generator = torch.Generator(device).manual_seed(seed)
@@ -161,18 +166,22 @@ def evaluate(lmac: LMAC, waves: np.ndarray, batch_size: int, weights: dict[str, 
         flat = out["mask"].flatten(1)
         order = torch.rand(flat.shape, generator=generator, device=device).argsort(1)
         random = flat.gather(1, order).view_as(out["mask"])
-        out["random_in"] = lmac.classify(lmac.masked(out["magnitude"], random))[0]
-        out["random_out"] = lmac.classify(lmac.masked(out["magnitude"], 1 - random))[0]
+        uniform = flat.mean(1)[:, None, None]
+        for name, control in [("random", random), ("uniform", uniform)]:
+            out[f"{name}_in"] = lmac.classify(lmac.masked(out["magnitude"], control))[0]
+            out[f"{name}_out"] = lmac.classify(lmac.masked(out["magnitude"], 1 - control))[0]
         losses += [lmac.loss(out, weights).item()] * len(flat)
         means += flat.mean(1).tolist()
-        for name in ["logits", "logits_in", "logits_out", "random_in", "random_out"]:
+        for name in ["logits", *(f"{m}_{part}" for m in ("logits", "random", "uniform") for part in ("in", "out"))]:
             logits.setdefault(name, []).append(out[name].cpu().numpy())
     lmac.decoder.train()
     a = {name: np.concatenate(parts) for name, parts in logits.items()}
     result = {"loss": float(np.mean(losses)), "mask_mean": float(np.mean(means))}
     result |= faithfulness(a["logits"], a["logits_in"], a["logits_out"])
-    control = faithfulness(a["logits"], a["random_in"], a["random_out"])
-    return result | {f"{k}_random": v for k, v in control.items()}
+    for name in ("random", "uniform"):
+        control = faithfulness(a["logits"], a[f"{name}_in"], a[f"{name}_out"])
+        result |= {f"{k}_{name}": v for k, v in control.items()}
+    return result
 
 
 def load_waves(filenames: list[str], sample_rate: int, audio_dir: Path) -> np.ndarray:
@@ -184,7 +193,11 @@ def load_waves(filenames: list[str], sample_rate: int, audio_dir: Path) -> np.nd
 
 
 def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda") -> dict[str, float]:
-    """Train the decoder for PANNs and write history.csv, metrics.json, environment.json and decoder.pt into out_dir."""
+    """Train the decoder for PANNs and write the results into out_dir.
+
+    decoder.pt has the weights of the epoch with the smallest validation loss, as in the recipe. metrics.json has the
+    values of this epoch.
+    """
     from inaudible.cnn14 import HOP, WINDOW
     from inaudible.models import PANNsClassifier
 
@@ -235,12 +248,15 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
         row = {"epoch": epoch, "seconds": seconds, "train_loss": train_loss}
         row |= evaluate(lmac, valid_waves, size, weights, cfg["seed"])
         history.append(row)
+        if row["loss"] == min(h["loss"] for h in history[1:]):
+            best = row
+            torch.save({k: v.half() for k, v in lmac.decoder.state_dict().items()}, out_dir / "decoder.pt")
         if epoch >= tcfg["halve_from_epoch"]:
             schedule.step(row["loss"])
         print(cfg["codename"], {k: round(v, 4) for k, v in row.items()}, flush=True)
         pd.DataFrame(history).to_csv(out_dir / "history.csv", index=False)
 
-    torch.save({k: v.half() for k, v in lmac.decoder.state_dict().items()}, out_dir / "decoder.pt")
+    lmac.decoder.load_state_dict(torch.load(out_dir / "decoder.pt", map_location=device, weights_only=True))
     lmac.decoder.eval()
     listening = out_dir / "listening"
     listening.mkdir(exist_ok=True)
@@ -254,13 +270,14 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             sf.write(listening / f"{name}_{kind}.wav", x, classifier.sample_rate, subtype="FLOAT")
             sf.write(listening / f"{name}_{kind}_explanation.wav", y, classifier.sample_rate, subtype="FLOAT")
     metrics = {
-        **{k: float(v) for k, v in history[-1].items()},
+        **{k: float(v) for k, v in best.items()},
         "seconds_per_epoch": float(np.median([h["seconds"] for h in history[1:]])),
         "steps_per_epoch": n_steps,
         "max_memory_gb": torch.cuda.max_memory_allocated(device) / 1e9 if device.startswith("cuda") else 0.0,
         "n_parameters": sum(p.numel() for p in lmac.decoder.parameters()),
     }
     (out_dir / "metrics.json").write_text(json.dumps(metrics, indent=2))
+    (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     env = {"commit": _commit(), "device": device, "model": classifier.name, "versions": _versions()}
     (out_dir / "environment.json").write_text(json.dumps(env, indent=2))
     return metrics

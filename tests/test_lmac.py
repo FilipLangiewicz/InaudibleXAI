@@ -143,7 +143,8 @@ def test_train_decoder_writes_all_results(tmp_path, monkeypatch):
     metrics = lmac_module.train_decoder(cfg, tmp_path / "out", tmp_path / "cache", "cpu")
     history = pd.read_csv(tmp_path / "out" / "history.csv")
     assert history["epoch"].tolist() == [0, 1, 2] and metrics["steps_per_epoch"] == 3
-    assert {"loss", "mask_mean", "fidelity_in", "fidelity_in_random"} <= set(history.columns)
+    assert {"loss", "mask_mean", "fidelity_in", "fidelity_in_random", "fidelity_in_uniform"} <= set(history.columns)
+    assert metrics["loss"] == pytest.approx(history["loss"][1:].min())
     assert json.loads((tmp_path / "out" / "metrics.json").read_text()) == metrics
     assert len(list((tmp_path / "out" / "listening").glob("*_explanation.wav"))) == 4
     weights = torch.load(tmp_path / "out" / "decoder.pt", weights_only=True)

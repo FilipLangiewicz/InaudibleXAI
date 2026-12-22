@@ -1,0 +1,21 @@
+{
+  "epoch": 10.0,
+  "seconds": 65.33562469482422,
+  "train_loss": 1.550310026353865,
+  "loss": 2.1006692145481582,
+  "mask_mean": 0.3251713439206447,
+  "fidelity_in": 0.6528925619834711,
+  "average_increase": 0.5289256198347108,
+  "average_drop": 0.1836727261543274,
+  "average_gain": 0.16003957390785217,
+  "faithfulness": 0.2873671054840088,
+  "fidelity_in_random": 0.03305785123966942,
+  "average_increase_random": 0.03305785123966942,
+  "average_drop_random": 0.8715153336524963,
+  "average_gain_random": 0.005311537068337202,
+  "faithfulness_random": 0.22581267356872559,
+  "seconds_per_epoch": 65.58473002910614,
+  "steps_per_epoch": 67,
+  "max_memory_gb": 7.655247872,
+  "n_parameters": 236728321
+}
