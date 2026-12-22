@@ -34,7 +34,7 @@ fetch FOLDER:
     bash jobs/kaggle.sh kernels output "rozaliachojnacka/inaudiblexai-$job" -p "jobs/runs/{{FOLDER}}/output" --file-pattern '(json|csv|yaml|wav|npz)$'
     for d in jobs/runs/{{FOLDER}}/output/*/; do poetry run python -c "from pathlib import Path; from inaudible.experiment import log_to_mlflow; print(log_to_mlflow(Path('$d')))"; done
 
-# Copy the agent sessions of this project into sessions/ and remove secrets and e-mail addresses
+# Copy the agent sessions of this project into sessions/ and remove secrets, e-mail addresses and the text of papers
 sessions:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -56,7 +56,33 @@ sessions:
     # The lookbehind stops a match that starts inside an escape, for example "\n@pytest.mark.parametrize".
     email = re.compile(r"(\\[nrt])?(?<!\\)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
+    # The repository is public. Thus the copies must not have the full text of a paper.
+    paper = re.compile(
+        r"\.pdf|pdftotext|arxiv\.org|(main|additional)_literature|[/\\]lit\d?\b|\d{4}\.\d{5}(v\d+)?\.txt"
+        r"|(\.claude[/\\]+projects|sessions)[/\\]+[^\"]*\.jsonl|tool-results[/\\]",
+        re.IGNORECASE,
+    )
+    removed = "<removed: text of a paper>"
+
+    def drop_papers(text):
+        # Replace each long result of a tool call that reads a paper or a raw session.
+        calls, lines = set(), []
+        for line in text.split("\n"):
+            record = json.loads(line) if line else {}
+            content = (record.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if block.get("type") == "tool_use" and paper.search(json.dumps(block["input"])):
+                    calls.add(block["id"])
+                if block.get("type") == "tool_result" and block["tool_use_id"] in calls and len(line) > 3000:
+                    block["content"] = removed
+                    if "toolUseResult" in record:
+                        record["toolUseResult"] = removed
+                    line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+            lines.append(line)
+        return "\n".join(lines)
+
     def clean(text):
+        text = drop_papers(text)
         for value in secrets:
             text = text.replace(value, "<redacted>")
         names = {m.group(0).split("@")[0].removeprefix(m.group(1) or "") for m in email.finditer(text)}
