@@ -22,6 +22,10 @@ def noise(n: int, seed: int = 0) -> np.ndarray:
     return np.random.default_rng(seed).normal(0, 0.1, n)
 
 
+POWER = np.abs(analyze(noise(GRID.n_samples), N_FFT)) ** 2
+SILENCE = np.zeros(GRID.shape)
+
+
 @pytest.mark.parametrize("n_samples", [5 * SR, 5 * SR + 1, 3 * 256, 32000])
 def test_grid_has_the_shape_of_the_stft_and_of_the_audible_mask(n_samples):
     x = noise(n_samples)
@@ -32,11 +36,10 @@ def test_grid_has_the_shape_of_the_stft_and_of_the_audible_mask(n_samples):
 
 
 @pytest.mark.parametrize("name", INPUTS)
-@pytest.mark.parametrize("with_power", [False, True])
-def test_bands_keep_the_mass(name, with_power):
+@pytest.mark.parametrize("power", [POWER, SILENCE], ids=["noise", "silence"])
+def test_bands_keep_the_mass(name, power):
     source, shape = INPUTS[name]
     values = np.random.default_rng(1).normal(size=shape)  # A map with positive and negative values.
-    power = np.abs(analyze(noise(GRID.n_samples), N_FFT)) ** 2 if with_power else None
     values[:, source.first_center_s + np.arange(shape[1]) * source.hop_s > 5 + 1e-9] = 0  # The padding.
     p = project_bands(values, source, GRID, power)
     assert p.values.shape == GRID.shape
@@ -49,7 +52,7 @@ def test_padding_is_outside():
     values = np.zeros(shape)
     values[:, 900] = 1.0  # 9 s, in the padding of a clip of 5 s
     values[40, 100] = 5.0
-    p = project_bands(values, source, GRID)
+    p = project_bands(values, source, GRID, POWER)
     assert p.outside == pytest.approx(shape[0])
     assert p.values.sum() == pytest.approx(5.0)
 
@@ -59,7 +62,7 @@ def test_bands_go_to_the_correct_cell():
     values = np.zeros(shape)
     band, frame = 80, 200
     values[band, frame] = 1.0
-    p = project_bands(values, source, GRID)
+    p = project_bands(values, source, GRID, np.ones(GRID.shape))
     line, t = np.unravel_index(p.values.argmax(), p.values.shape)
     assert abs(line * SR / N_FFT - source.band_edges_hz[band + 1]) <= SR / N_FFT
     assert abs(t * GRID.hop / SR - (0.0125 + frame * 0.01)) <= GRID.hop / SR
@@ -73,15 +76,15 @@ def test_power_moves_the_mass_to_the_strong_line():
     values = np.zeros((1, 500))
     values[0, 100:200] = 1.0
     by_power = project_bands(values, BandInput(edges, 0.01), GRID, power).values.sum(axis=1)
-    by_area = project_bands(values, BandInput(edges, 0.01), GRID).values.sum(axis=1)
+    by_area = project_bands(values, BandInput(edges, 0.01), GRID, np.ones(GRID.shape)).values.sum(axis=1)
     assert by_power[line] > 0.99 * by_power.sum()
     assert by_area[line] < 0.5 * by_area.sum()
 
 
-def test_digital_silence_keeps_the_mass():
+def test_digital_silence_gives_the_division_by_the_triangle():
     source, shape = INPUTS["panns"]
-    p = project_bands(np.ones(shape), source, GRID, np.zeros(GRID.shape))
-    assert np.allclose(p.values, project_bands(np.ones(shape), source, GRID).values)
+    p = project_bands(np.ones(shape), source, GRID, SILENCE)
+    assert np.allclose(p.values, project_bands(np.ones(shape), source, GRID, np.ones(GRID.shape)).values)
 
 
 @pytest.mark.parametrize(

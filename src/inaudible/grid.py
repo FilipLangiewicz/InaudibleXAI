@@ -91,14 +91,13 @@ def _triangle_cdf(f: np.ndarray, low: np.ndarray, peak: np.ndarray, high: np.nda
     return np.where(f <= peak, rise, 1 - fall)
 
 
-def project_bands(values: np.ndarray, source: BandInput, grid: Grid, power: np.ndarray | None = None) -> Projection:
+def project_bands(values: np.ndarray, source: BandInput, grid: Grid, power: np.ndarray) -> Projection:
     """Project a map (bands, frames) onto the grid.
 
     Time: each frame of the model covers one hop around its centre. Its mass goes to the grid frames by overlap.
     A frame with its centre in the clip keeps all its mass in the clip. The mass of the other frames is outside.
-    Frequency: the mass of a band goes to the lines by the triangle of the band. If power (the power spectrum of
-    the clip on the grid) is given, the mass goes by triangle times power, thus by the part of each line in the
-    energy of the band.
+    Frequency: the mass of a band goes to the lines by the triangle of the band times power (the power spectrum of
+    the clip on the grid), thus by the part of each line in the energy of the band. All members use this rule.
     """
     edges = np.asarray(source.band_edges_hz, dtype=float)
     lines = np.diff(_triangle_cdf(grid.line_edges_hz, edges[:-2], edges[1:-1], edges[2:]), axis=1)
@@ -110,16 +109,13 @@ def project_bands(values: np.ndarray, source: BandInput, grid: Grid, power: np.n
     frames[centers[:, 0] > duration + 1e-9] = 0
 
     bands = values @ frames
-    if power is None:
-        out = lines.T @ bands
-    else:
-        # A band with no line on the grid has no energy there. Its mass stays outside in the two cases.
-        inside = lines.sum(axis=1, keepdims=True)
-        # The small constant gives the division by the triangle alone where the clip has digital silence.
-        weight = power + 1e-20
-        energy = lines @ weight
-        ratio = np.divide(bands * inside, energy, out=np.zeros_like(bands), where=energy > 0)
-        out = weight * (lines.T @ ratio)
+    # The mass of a band with no line on the grid stays outside.
+    inside = lines.sum(axis=1, keepdims=True)
+    # The small constant gives the division by the triangle alone where the clip has digital silence.
+    weight = power + 1e-20
+    energy = lines @ weight
+    ratio = np.divide(bands * inside, energy, out=np.zeros_like(bands), where=energy > 0)
+    out = weight * (lines.T @ ratio)
     return Projection(out, float(values.sum() - out.sum()))
 
 
