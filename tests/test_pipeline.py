@@ -146,3 +146,15 @@ def test_mlflow_records_each_variant(tmp_path, audio_dir):
     )
     assert set(runs["tags.job"]) == {"smoke"}
     assert set(runs["params.masking.playback_db"]) == {"96.0", "92.0"}
+
+
+def test_models_can_share_the_processed_audio(tmp_path, audio_dir):
+    cfg = base_config()
+    cfg["masking"].update({"model": "lin_abdulla", "playback_db": 96.0})
+    audio = experiment.process_clips(cfg, tmp_path / "audio_out", audio_dir)
+    alone = experiment.run_experiment(cfg, tmp_path / "alone", audio_dir, "cpu", BandEnergyModel())
+    shared = experiment.run_experiment(cfg, tmp_path / "shared", audio_dir, "cpu", BandEnergyModel(), audio)
+    assert {k: v for k, v in alone.items() if "time" not in k} == {k: v for k, v in shared.items() if "time" not in k}
+    cfg["masking"]["playback_db"] = 92.0
+    with pytest.raises(ValueError, match="different settings"):
+        experiment.run_experiment(cfg, tmp_path / "other", audio_dir, "cpu", BandEnergyModel(), audio)

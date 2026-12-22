@@ -1,9 +1,15 @@
-"""Clip lists, the download of ESC-50 clips and the download of model files."""
+"""Clip lists, the download of the clips and the download of model files.
+
+"python -m inaudible.data" makes the clip lists of T3 again.
+"""
 
 import hashlib
 import os
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -14,12 +20,26 @@ import soundfile as sf
 ESC50_COMMIT = "33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6"
 ESC50_URL = f"https://raw.githubusercontent.com/karolpiczak/ESC-50/{ESC50_COMMIT}"
 
+LISTEN_CLASSES = (
+    "dog rooster rain sea_waves chirping_birds crying_baby keyboard_typing clock_tick siren church_bells".split()
+)
+
+# The High Sierras set (HSN) of BirdSet: 100 soundscapes of 10 min, CC BY 4.0. BirdSet has OGG copies, and a lossy
+# codec already removes masked energy. Thus we use the lossless FLAC files of the authors (Clapp et al., 2023).
+HSN_URL = "https://zenodo.org/records/7525805/files"
+HSN_ANNOTATIONS = (f"{HSN_URL}/annotations.csv?download=1", "md5:0f300f5536784cc34f51f9f42e80756e")
+HSN_AUDIO = (f"{HSN_URL}/soundscape_data.zip?download=1", "md5:b7796e5e28d1f6b1a8bb16f0ba294c9d")
+BIRD_CLIP_S = 5  # The segments of BirdSet, and the length of an ESC-50 clip.
+
 CACHE_DIR = Path.home() / ".cache" / "inaudible"
 
 
-def make_esc50_list(meta_csv: str | Path, per_class: int, listen_classes: list[str], seed: int) -> pd.DataFrame:
+def make_esc50_list(
+    meta_csv: str | Path, per_class: int, listen_classes: list[str], seed: int, folds: tuple[int, ...] = (1, 2, 3, 4, 5)
+) -> pd.DataFrame:
     """Select per_class clips of each class. Mark the first clip of each listen class for the listening test."""
     meta = pd.read_csv(meta_csv)
+    meta = meta[meta["fold"].isin(folds)]
     rng = np.random.default_rng(seed)
     rows = []
     for _, group in meta.groupby("target", sort=True):
@@ -28,6 +48,33 @@ def make_esc50_list(meta_csv: str | Path, per_class: int, listen_classes: list[s
     first = ~clips.duplicated("category")
     clips["listen"] = (first & clips["category"].isin(listen_classes)).astype(int)
     return clips
+
+
+def make_bird_list(annotations_csv: str | Path, n_clips: int, n_listen: int, seed: int) -> pd.DataFrame:
+    """Select segments of 5 s with the calls of exactly one known species.
+
+    The species get the same number of clips, as far as the rare species permit. The clips of a species come from
+    as many recordings as possible. One clip of n_listen species is marked for the listening test.
+    """
+    calls = pd.read_csv(annotations_csv)
+    calls.columns = ["recording", "start", "end", "low_hz", "high_hz", "category"]
+    # A call belongs to the segment that has its centre.
+    calls["start_s"] = ((calls["start"] + calls["end"]) / 2 // BIRD_CLIP_S * BIRD_CLIP_S).astype(int)
+    segments = calls.groupby(["recording", "start_s"])["category"].agg(["nunique", "first"]).reset_index()
+    segments = segments[(segments["nunique"] == 1) & (segments["first"] != "????")]
+    segments = segments.rename(columns={"first": "category"}).drop(columns="nunique")
+
+    rng = np.random.default_rng(seed)
+    segments = segments.iloc[rng.permutation(len(segments))]
+    # First one clip of each recording, then the second clip of each recording, and the same for the species.
+    for keys in [["category", "recording"], ["category"]]:
+        segments = segments.iloc[np.argsort(segments.groupby(keys).cumcount(), kind="stable")]
+    clips = segments.head(n_clips).sort_values(["recording", "start_s"], ignore_index=True)
+    stems = clips["recording"].str.removesuffix(".flac")
+    clips["filename"] = stems + "_" + clips["start_s"].map("{:03d}".format) + ".flac"
+    species = rng.choice(np.unique(clips["category"]), size=n_listen, replace=False)
+    clips["listen"] = (~clips.duplicated("category") & clips["category"].isin(species)).astype(int)
+    return clips[["filename", "recording", "start_s", "category", "listen"]]
 
 
 def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
@@ -42,6 +89,41 @@ def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
     return paths
 
 
+def download_hsn(filenames: list[str], dest: Path) -> list[Path]:
+    """Cut the clips of make_bird_list() from the recordings of the High Sierras set into dest."""
+    dest.mkdir(parents=True, exist_ok=True)
+    missing: dict[str, list[int]] = {}
+    for name in filenames:
+        if not (dest / name).exists():
+            stem, start = Path(name).stem.rsplit("_", 1)
+            missing.setdefault(stem, []).append(int(start))
+    if missing:
+        with zipfile.ZipFile(fetch(*HSN_AUDIO)) as archive:
+            members = {Path(m).stem: m for m in archive.namelist() if m.endswith(".flac")}
+            for stem, starts in missing.items():
+                with archive.open(members[stem]) as f, sf.SoundFile(f) as recording:
+                    for start in sorted(starts):
+                        recording.seek(start * recording.samplerate)
+                        x = recording.read(BIRD_CLIP_S * recording.samplerate, dtype="int32")
+                        path = dest / f"{stem}_{start:03d}.flac"
+                        sf.write(path, x, recording.samplerate, subtype=recording.subtype)
+    return [dest / name for name in filenames]
+
+
+DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn}
+
+
+def _download(url: str, path: Path, attempts: int = 5) -> None:
+    for attempt in range(attempts):
+        try:
+            urllib.request.urlretrieve(url, path)
+            return
+        except urllib.error.URLError:  # Zenodo sometimes gives a 504.
+            if attempt == attempts - 1:
+                raise
+            time.sleep(10 * 2**attempt)
+
+
 def fetch(url: str, checksum: str, cache: Path = CACHE_DIR) -> Path:
     """Download a model file into the cache and check it. The checksum is "<algorithm>:<hex digest>".
 
@@ -53,7 +135,7 @@ def fetch(url: str, checksum: str, cache: Path = CACHE_DIR) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         # Parallel processes can download the same file. Each one writes its own part file.
         part = path.with_name(f"{path.name}.{os.getpid()}.part")
-        urllib.request.urlretrieve(url, part)
+        _download(url, part)
         algorithm, _, expected = checksum.partition(":")
         with part.open("rb") as f:
             actual = hashlib.file_digest(f, algorithm).hexdigest()
@@ -68,3 +150,12 @@ def read_audio(path: Path) -> tuple[np.ndarray, int]:
     """Read a clip as mono float64 with full scale 1.0."""
     x, sr = sf.read(path, dtype="float64", always_2d=True)
     return x.mean(axis=1), int(sr)
+
+
+if __name__ == "__main__":
+    lists = Path(__file__).resolve().parents[2] / "data" / "clips"
+    # The decoders of the listenable maps (issue #25) can use folds 1 to 3 for the training.
+    esc50 = make_esc50_list(f"{ESC50_URL}/meta/esc50.csv", 6, LISTEN_CLASSES, seed=0, folds=(4, 5))
+    esc50.to_csv(lists / "esc50_t3.csv", index=False, lineterminator="\n")
+    birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 300, 10, seed=0)
+    birds.to_csv(lists / "hsn_t3.csv", index=False, lineterminator="\n")
