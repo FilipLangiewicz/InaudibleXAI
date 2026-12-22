@@ -33,6 +33,7 @@ optional = true
 [tool.poetry.group.models.dependencies]
 torch = ">=2.2"
 transformers = ">=4.40"
+torchaudio = ">=2.2"
 
 [tool.poetry.group.dev.dependencies]
 pytest = ">=8.0"

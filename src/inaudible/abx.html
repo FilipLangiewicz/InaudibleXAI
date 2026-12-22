@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABX listening test</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin: .8rem 0; }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
+  button { font: inherit; padding: .7rem 1.2rem; margin: .3rem .3rem .3rem 0; cursor: pointer; }
+  .play button { min-width: 6rem; font-size: 1.4rem; }
+  .play button.on { outline: 3px solid #2563eb; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>ABX listening test</h1>
+
+<form id="start">
+  <ol>
+    <li>Use headphones in a quiet room.</li>
+    <li>Play the tone. Set the volume so that the tone has <b id="tone-db"></b> dB SPL.
+      <button type="button" id="tone">Play or stop the tone</button></li>
+    <li>Do not change the volume after this step.</li>
+    <li>In each trial, A and B are different. X is the same as A or the same as B. Decide which one.</li>
+    <li>If you hear no difference, guess. You can play each sound many times.</li>
+  </ol>
+  <label>Listener (initials) <input id="listener" required pattern="[A-Za-z0-9_\-]+"></label>
+  <label>Headphones (model) <input id="headphones" required></label>
+  <label>Playback level: the value, and how you measured it <input id="level" required></label>
+  <button>Start</button>
+</form>
+
+<section id="test" hidden>
+  <h2 id="progress"></h2>
+  <p class="play">
+    <button id="A">A</button><button id="B">B</button><button id="X">X</button>
+    <button id="stop">Stop</button>
+  </p>
+  <p>A change between A, B and X keeps the position in the clip. A second click starts the clip again.</p>
+  <p><button id="answer-A">X is A</button><button id="answer-B">X is B</button></p>
+</section>
+
+<section id="end" hidden>
+  <h2>The test is complete</h2>
+  <p>Save the file and give it to the team. Do not tell the other listeners what you heard before they finish.</p>
+  <button id="save">Save the answers</button>
+</section>
+
+<script>
+const setup = __SETUP__;
+const $ = id => document.getElementById(id);
+const tone = new Audio("tone.wav");
+const answers = [];
+let sounds = {}, playing = null, x = null, heard = null, started = 0;
+
+$("tone-db").textContent = setup.tone_db;
+$("tone").onclick = () => { if (tone.paused) tone.play(); else { tone.pause(); tone.currentTime = 0; } };
+
+function stop() {
+  if (playing) sounds[playing].pause();
+  playing = null;
+  for (const k of ["A", "B", "X"]) $(k).classList.remove("on");
+}
+
+function play(name) {
+  const position = playing && playing !== name ? sounds[playing].currentTime : 0;
+  stop();
+  sounds[name].currentTime = position;
+  sounds[name].play();
+  playing = name;
+  heard.add(name);
+  $(name).classList.add("on");
+  $("answer-A").disabled = $("answer-B").disabled = heard.size < 3;
+}
+
+function next() {
+  stop();
+  if (answers.length === setup.trials.length) {
+    $("test").hidden = true;
+    $("end").hidden = false;
+    return;
+  }
+  const trial = setup.trials[answers.length];
+  const file = side => String(trial.trial).padStart(2, "0") + "_" + side.toLowerCase() + ".wav";
+  x = crypto.getRandomValues(new Uint8Array(1))[0] < 128 ? "A" : "B";
+  heard = new Set();
+  sounds = { A: new Audio(file("A")), B: new Audio(file("B")), X: new Audio(file(x)) };
+  for (const s of Object.values(sounds)) { s.preload = "auto"; s.loop = true; }
+  $("progress").textContent = `Trial ${answers.length + 1} of ${setup.trials.length}`;
+  $("answer-A").disabled = $("answer-B").disabled = true;
+  started = Date.now();
+}
+
+function answer(value) {
+  const trial = setup.trials[answers.length];
+  answers.push({
+    test: setup.test, listener: $("listener").value, trial: trial.trial, filename: trial.filename,
+    condition: trial.condition, x: x, answer: value, correct: value === x ? 1 : 0,
+    seconds: Math.round((Date.now() - started) / 1000),
+    headphones: $("headphones").value, level: $("level").value,
+  });
+  next();
+}
+
+function csv() {
+  const quote = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const columns = Object.keys(answers[0]);
+  return [columns.join(","), ...answers.map(r => columns.map(c => quote(r[c])).join(","))].join("\n") + "\n";
+}
+
+$("start").onsubmit = event => {
+  event.preventDefault();
+  tone.pause();
+  $("start").hidden = true;
+  $("test").hidden = false;
+  next();
+};
+for (const k of ["A", "B", "X"]) $(k).onclick = () => play(k);
+$("stop").onclick = stop;
+$("answer-A").onclick = () => answer("A");
+$("answer-B").onclick = () => answer("B");
+$("save").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([csv()], { type: "text/csv" }));
+  link.download = `abx_${setup.test}_${$("listener").value}.csv`;
+  link.click();
+  answers.saved = true;
+};
+window.onbeforeunload = event => { if (answers.length && !answers.saved) event.preventDefault(); };
+</script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+{
+  "commit": "15951c6c0f716713c596828c70e509984f218d1d",
+  "versions": {
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "scipy": "1.16.3",
+    "visqol": "3.8.0",
+    "torch": "2.11.0+cpu",
+    "transformers": "5.20.2"
+  },
+  "ast": {
+    "model": "MIT/ast-finetuned-audioset-10-10-0.4593",
+    "seconds_per_clip": 2.7880548000335694,
+    "top3": {
+      "dog": [
+        "Animal 0.634",
+        "Dog 0.510",
+        "Domestic animals, pets 0.506"
+      ],
+      "rooster": [
+        "Crowing, cock-a-doodle-doo 0.866",
+        "Chicken, rooster 0.790",
+        "Fowl 0.760"
+      ],
+      "rain": [
+        "Rain on surface 0.364",
+        "Rain 0.274",
+        "Raindrop 0.145"
+      ],
+      "sea_waves": [
+        "Waves, surf 0.550",
+        "Ocean 0.483",
+        "Wind 0.149"
+      ],
+      "chirping_birds": [
+        "Bird 0.363",
+        "Bird vocalization, bird call, bird song 0.334",
+        "Owl 0.259"
+      ],
+      "crying_baby": [
+        "Baby cry, infant cry 0.571",
+        "Whimper 0.237",
+        "Crying, sobbing 0.229"
+      ],
+      "keyboard_typing": [
+        "Computer keyboard 0.859",
+        "Typing 0.762",
+        "Sound effect 0.028"
+      ],
+      "clock_tick": [
+        "Tick-tock 0.329",
+        "Tick 0.252",
+        "Clock 0.042"
+      ],
+      "siren": [
+        "Siren 0.732",
+        "Police car (siren) 0.688",
+        "Emergency vehicle 0.670"
+      ],
+      "church_bells": [
+        "Change ringing (campanology) 0.686",
+        "Bell 0.090",
+        "Church bell 0.050"
+      ]
+    }
+  },
+  "panns": {
+    "model": "panns-cnn14-map0.431",
+    "seconds_per_clip": 0.3196484804153442,
+    "top3": {
+      "dog": [
+        "Animal 0.684",
+        "Dog 0.678",
+        "Domestic animals, pets 0.605"
+      ],
+      "rooster": [
+        "Crowing, cock-a-doodle-doo 0.757",
+        "Chicken, rooster 0.719",
+        "Fowl 0.664"
+      ],
+      "rain": [
+        "Rain 0.534",
+        "Rain on surface 0.472",
+        "Raindrop 0.304"
+      ],
+      "sea_waves": [
+        "Waves, surf 0.664",
+        "Ocean 0.619",
+        "Wind 0.339"
+      ],
+      "chirping_birds": [
+        "Bird 0.540",
+        "Bird vocalization, bird call, bird song 0.294",
+        "Chirp, tweet 0.291"
+      ],
+      "crying_baby": [
+        "Crying, sobbing 0.305",
+        "Babbling 0.236",
+        "Baby cry, infant cry 0.230"
+      ],
+      "keyboard_typing": [
+        "Computer keyboard 0.840",
+        "Typing 0.797",
+        "Rattle 0.074"
+      ],
+      "clock_tick": [
+        "Clock 0.613",
+        "Tick-tock 0.460",
+        "Tick 0.290"
+      ],
+      "siren": [
+        "Siren 0.537",
+        "Police car (siren) 0.525",
+        "Emergency vehicle 0.462"
+      ],
+      "church_bells": [
+        "Change ringing (campanology) 0.615",
+        "Church bell 0.276",
+        "Bell 0.240"
+      ]
+    },
+    "max_difference_to_reference": 2.739285973607508e-07,
+    "max_difference_single_clip": 1.9073486328125e-06
+  },
+  "beats": {
+    "model": "beats-iter3plus-as2m-finetuned-cpt2",
+    "seconds_per_clip": 0.4578236103057861,
+    "top3": {
+      "dog": [
+        "Animal 0.784",
+        "Dog 0.766",
+        "Domestic animals, pets 0.663"
+      ],
+      "rooster": [
+        "Crowing, cock-a-doodle-doo 0.797",
+        "Chicken, rooster 0.727",
+        "Fowl 0.508"
+      ],
+      "rain": [
+        "Silence 0.340",
+        "Music 0.196",
+        "Speech 0.124"
+      ],
+      "sea_waves": [
+        "Waves, surf 0.318",
+        "Ocean 0.257",
+        "Silence 0.216"
+      ],
+      "chirping_birds": [
+        "Bird 0.909",
+        "Chirp, tweet 0.836",
+        "Bird vocalization, bird call, bird song 0.756"
+      ],
+      "crying_baby": [
+        "Baby cry, infant cry 0.525",
+        "Crying, sobbing 0.474",
+        "Speech 0.300"
+      ],
+      "keyboard_typing": [
+        "Computer keyboard 0.692",
+        "Typing 0.611",
+        "Clicking 0.053"
+      ],
+      "clock_tick": [
+        "Tick-tock 0.198",
+        "Tick 0.194",
+        "Clock 0.164"
+      ],
+      "siren": [
+        "Police car (siren) 0.850",
+        "Siren 0.816",
+        "Emergency vehicle 0.703"
+      ],
+      "church_bells": [
+        "Change ringing (campanology) 0.819",
+        "Bell 0.192",
+        "Church bell 0.149"
+      ]
+    },
+    "max_difference_to_reference": 4.203133519009583e-08,
+    "max_difference_single_clip": 2.86102294921875e-06
+  }
+}
