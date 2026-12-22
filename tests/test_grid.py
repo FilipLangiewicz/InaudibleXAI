@@ -6,7 +6,7 @@ from inaudible.grid import BandInput, Grid, mel_edges, patches_to_bands, project
 from inaudible.masking import build_masking
 
 SR = 44100
-N_FFT = 2048
+N_FFT = 512  # The value of all jobs.
 GRID = Grid(N_FFT, SR, 5 * SR)
 
 # The inputs of the models of the project (sample rate, FFT and hop come from the code of the authors).
@@ -22,7 +22,7 @@ def noise(n: int, seed: int = 0) -> np.ndarray:
     return np.random.default_rng(seed).normal(0, 0.1, n)
 
 
-@pytest.mark.parametrize("n_samples", [5 * SR, 5 * SR + 1, 3 * 1024, 32000])
+@pytest.mark.parametrize("n_samples", [5 * SR, 5 * SR + 1, 3 * 256, 32000])
 def test_grid_has_the_shape_of_the_stft_and_of_the_audible_mask(n_samples):
     x = noise(n_samples)
     grid = Grid(N_FFT, SR, n_samples)
@@ -37,8 +37,7 @@ def test_bands_keep_the_mass(name, with_power):
     source, shape = INPUTS[name]
     values = np.random.default_rng(1).normal(size=shape)  # A map with positive and negative values.
     power = np.abs(analyze(noise(GRID.n_samples), N_FFT)) ** 2 if with_power else None
-    inside = source.first_center_s + (np.arange(shape[1]) + 0.5) * source.hop_s <= GRID.frame_edges_s[-1]
-    values[:, ~inside] = 0
+    values[:, source.first_center_s + np.arange(shape[1]) * source.hop_s > 5 + 1e-9] = 0  # The padding.
     p = project_bands(values, source, GRID, power)
     assert p.values.shape == GRID.shape
     assert p.values.sum() == pytest.approx(values.sum(), abs=1e-6)
@@ -67,8 +66,8 @@ def test_bands_go_to_the_correct_cell():
 
 
 def test_power_moves_the_mass_to_the_strong_line():
-    edges = np.array([900.0, 1000.0, 1100.0])
-    line = round(1050 / (SR / N_FFT))
+    edges = np.array([500.0, 1000.0, 1500.0])
+    line = round(1200 / (SR / N_FFT))
     power = np.full(GRID.shape, 1e-6)
     power[line] = 1.0
     values = np.zeros((1, 500))

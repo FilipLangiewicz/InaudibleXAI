@@ -95,14 +95,19 @@ def project_bands(values: np.ndarray, source: BandInput, grid: Grid, power: np.n
     """Project a map (bands, frames) onto the grid.
 
     Time: each frame of the model covers one hop around its centre. Its mass goes to the grid frames by overlap.
+    A frame with its centre in the clip keeps all its mass in the clip. The mass of the other frames is outside.
     Frequency: the mass of a band goes to the lines by the triangle of the band. If power (the power spectrum of
     the clip on the grid) is given, the mass goes by triangle times power, thus by the part of each line in the
     energy of the band.
     """
     edges = np.asarray(source.band_edges_hz, dtype=float)
     lines = np.diff(_triangle_cdf(grid.line_edges_hz, edges[:-2], edges[1:-1], edges[2:]), axis=1)
-    starts = source.first_center_s + (np.arange(values.shape[1])[:, None] - 0.5) * source.hop_s
-    frames = np.diff(np.clip((grid.frame_edges_s - starts) / source.hop_s, 0, 1), axis=1)
+    duration = grid.n_samples / grid.sample_rate
+    centers = source.first_center_s + np.arange(values.shape[1])[:, None] * source.hop_s
+    starts = np.maximum(centers - source.hop_s / 2, 0)
+    ends = np.maximum(np.minimum(centers + source.hop_s / 2, duration), starts + 1e-9)
+    frames = np.diff(np.clip((grid.frame_edges_s - starts) / (ends - starts), 0, 1), axis=1)
+    frames[centers[:, 0] > duration + 1e-9] = 0
 
     bands = values @ frames
     if power is None:
