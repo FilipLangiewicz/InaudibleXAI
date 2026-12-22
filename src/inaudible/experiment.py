@@ -3,7 +3,7 @@
 Conditions, each compared with the output for the original clip:
 - resynthesis: STFT and inverse STFT without a change (the effect of the resynthesis alone)
 - deletion: all bins below the masking threshold removed
-- random_deletion: the same number of bins per frame removed at random lines (a change of the same size)
+- random_deletion: the same number of bins per frame and critical band removed at random lines
 - between_clips: the original output of a different clip (the between-clip control)
 
 The rows "<condition>_vs_between" of summary.csv give the change as a ratio of the between-clip change,
@@ -123,7 +123,7 @@ def process_clips(cfg: dict, paths: list[Path], listen: list[bool], out_dir: Pat
             "original": x,
             "resynthesis": resynthesize(x, mcfg["n_fft"]),
             "deletion": res.deleted,
-            "random_deletion": delete_random(x, res.audible, mcfg["n_fft"], rng),
+            "random_deletion": delete_random(x, res.audible, model, rng),
         }
         row = {
             "filename": path.name,
