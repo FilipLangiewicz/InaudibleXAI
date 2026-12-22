@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
 
-from inaudible.deletion import analyze, delete_random, delete_subthreshold, noise_to_mask, resynthesize, visqol_mos
+from inaudible.deletion import (
+    analyze,
+    delete_random,
+    delete_subthreshold,
+    noise_to_mask,
+    resynthesize,
+    shuffle_in_bands,
+    visqol_mos,
+)
 from inaudible.masking import MASKING_MODELS, Model1, Model2, absolute_threshold, bark, build_masking
 
 SR = 44100
@@ -97,15 +105,28 @@ def test_band_check_sums_the_residual_over_each_band():
     assert noise_to_mask(x, resynthesize(x, N_FFT), result.threshold_db, model)["fraction_bands_audible"] == 0.0
 
 
+@BOTH_MODELS
+def test_random_deletion_has_the_same_count_in_each_band(model_cls):
+    rng = np.random.default_rng(0)
+    model = model_cls(SR, N_FFT)
+    audible = delete_subthreshold(0.05 * rng.standard_normal(SR // 2), model).audible
+    band = np.floor(model.z).astype(int)
+    keep = shuffle_in_bands(audible, band, rng)
+    for b in np.unique(band):
+        np.testing.assert_array_equal(keep[band == b].sum(axis=0), audible[band == b].sum(axis=0))
+    assert (keep != audible).any()
+
+
 def test_random_deletion_is_audible():
     rng = np.random.default_rng(3)
     model = Model1(SR, N_FFT)
     x = 0.1 * rng.standard_normal(SR) + tone(LOUD_LINE, 0.3)
     result = delete_subthreshold(x, model)
-    random = delete_random(x, result.audible, N_FFT, rng)
+    random = delete_random(x, result.audible, model, rng)
     nmr_deleted = noise_to_mask(x, result.deleted, result.threshold_db, model)["nmr_db"]
     nmr_random = noise_to_mask(x, random, result.threshold_db, model)["nmr_db"]
-    assert nmr_random > nmr_deleted + 10
+    # 3 dB is two times the power. The control stays in the critical bands of the deletion, so the margin is small.
+    assert nmr_random > nmr_deleted + 3
 
 
 def single_peak(model: Model2, line: int, level_db: float) -> np.ndarray:

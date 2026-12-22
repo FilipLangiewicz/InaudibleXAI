@@ -62,14 +62,24 @@ def resynthesize(x: np.ndarray, n_fft: int) -> np.ndarray:
     return synthesize(analyze(x, n_fft), n_fft, len(x))
 
 
-def delete_random(x: np.ndarray, audible: np.ndarray, n_fft: int, rng: np.random.Generator) -> np.ndarray:
-    """Control: in each frame, remove the same number of bins as the deletion, at random lines."""
-    spec = analyze(x, n_fft)
-    keep = np.ones_like(audible)
-    n_lines = audible.shape[0]
-    for t, n_removed in enumerate((~audible).sum(axis=0)):
-        keep[rng.choice(n_lines, size=n_removed, replace=False), t] = False
-    return synthesize(np.where(keep, spec, 0), n_fft, len(x))
+def shuffle_in_bands(audible: np.ndarray, band: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Move the deleted bins to random lines of the same frame and the same critical band."""
+    keep = np.empty_like(audible)
+    for b in np.unique(band):
+        lines = band == b
+        rank = rng.random((lines.sum(), audible.shape[1])).argsort(axis=0).argsort(axis=0)
+        keep[lines] = rank >= (~audible[lines]).sum(axis=0)
+    return keep
+
+
+def delete_random(x: np.ndarray, audible: np.ndarray, model: MaskingModel, rng: np.random.Generator) -> np.ndarray:
+    """Control: in each frame and critical band, remove the same number of bins as the deletion, at random lines.
+
+    The deletion removes most bins at high frequencies, and many audio models do not use these frequencies.
+    Thus a random choice over all lines removes too many bins in the frequency range of the audio model.
+    """
+    keep = shuffle_in_bands(audible, np.floor(model.z).astype(int), rng)
+    return synthesize(np.where(keep, analyze(x, model.n_fft), 0), model.n_fft, len(x))
 
 
 def noise_to_mask(
