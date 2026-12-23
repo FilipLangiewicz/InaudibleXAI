@@ -108,3 +108,23 @@ We added step 5 on 2026-12-22. The first case is BEATs with `lin_abdulla` at 92 
 The margin of 5 % is a decision of the team. It is the same value as in the first version of this file. The rows `deletion_vs_between` of `summary.csv` give the ratio, its interval and the verdict.
 
 We set the rule for the attribution mass before T4.
+
+## How we decide for the listenable explanations
+
+The card tells us to measure "the share of a listenable explanation's energy below the threshold of the mix it is played in". It does not give a rule for this share. We wrote this rule on 2026-12-23, before the first run of the audit (issue #25).
+
+The claim: a listenable explanation has more energy below the threshold than a random explanation. This is H2 for listenable explanations.
+
+1. For each clip, compute the threshold of the full clip, because the listener hears the explanation in the clip. The rule `band` selects the bins of the explanation below this threshold.
+2. Measure the share of the energy of the explanation in these bins.
+3. Measure the same share for the control: the mask of the same decoder with its values in random order.
+4. Compute the mean difference (explanation minus control) and its 95 % bootstrap interval over the clips.
+5. Compare the interval with zero:
+   - If the lower limit is above zero, the explanation has more inaudible energy than the control. This supports the claim.
+   - In all other cases, the claim is refuted for this pair of variant and decoder.
+
+- We give one verdict for each variant of the grid and for each of the two decoders.
+- We always report the share itself and the share of the full clip, but without a verdict.
+- This rule has no margin of 5 %. With `mpeg1`, the ESC-50 clips themselves have a mean of 4.1 to 4.6 % of their energy below the threshold. Thus a margin of 5 % for the share would show the property of the clip, not of the explanation.
+- We knew the shares of the clips and of random maps when we wrote this rule. We did not know the share of any listenable explanation.
+- For the audible variant, we report the change of each faithfulness measure with its interval, and the same for the random control. We call a change a change only when the interval does not include zero.

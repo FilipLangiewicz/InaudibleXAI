@@ -8,7 +8,7 @@ import pytest
 import soundfile as sf
 
 from inaudible import audit
-from inaudible.audit import audit_clip, finish_audit, process_audit
+from inaudible.audit import SOUNDS, audit_clip, finish_audit, process_audit, summarize_audit
 from inaudible.deletion import analyze, delete_subthreshold
 from inaudible.masking import build_masking
 
@@ -58,6 +58,22 @@ def test_the_audit_uses_the_rule_of_the_config():
     assert 0 < share["band"] < share["bin"]
     with pytest.raises(KeyError, match="rule"):
         audit_clip(x, {}, {}, SR, {k: v for k, v in MASKING.items() if k != "rule"}, rng)
+
+
+@pytest.mark.parametrize(("extra", "verdict"), [(0.02, "more"), (0.0, "not more"), (-0.02, "not more")])
+def test_the_verdict_compares_the_share_with_the_random_mask(extra, verdict):
+    rng = np.random.default_rng(0)
+    control = rng.uniform(0.05, 0.1, 200)
+    stats = pd.DataFrame(
+        {"share_below": control + extra + rng.normal(0, 0.01, 200), "share_below_random_mask": control}
+    )
+    logits = rng.standard_normal((200, 3))
+    same = dict.fromkeys(SOUNDS, logits)
+    _, summary = summarize_audit(stats, logits, same, same, rng, 200)
+    rows = summary[summary["verdict"] != ""]
+    assert rows[["measure", "verdict"]].to_numpy().tolist() == [
+        ["share_below_minus_random_mask", f"{verdict} than random"]
+    ]
 
 
 class Bands:

@@ -103,7 +103,12 @@ def summarize_audit(
         )
         for key, v in values.items()
     ]
-    return table, pd.DataFrame(rows)
+    summary = pd.DataFrame(rows)
+    # The rule is in docs/refuting_result.md. The other rows have no verdict.
+    rule = summary["measure"] == "share_below_minus_random_mask"
+    more = summary["ci_low"] > 0
+    summary["verdict"] = np.where(rule, np.where(more, "more than random", "not more than random"), "")
+    return table, summary
 
 
 def process_audit(
