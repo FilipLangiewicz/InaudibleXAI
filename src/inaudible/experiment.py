@@ -159,7 +159,8 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
         x, sr = read_audio(path)
         playback_db, clip_db = playback_level(x, mcfg)
         model = build_masking(mcfg["model"], sr, mcfg["n_fft"], playback_db)
-        res = delete_subthreshold(x, model)
+        # The configs before 2026-12-23 have no rule. They used the rule "bin".
+        res = delete_subthreshold(x, model, mcfg.get("rule", "bin"))
         versions = {
             "original": x,
             "resynthesis": resynthesize(x, mcfg["n_fft"]),

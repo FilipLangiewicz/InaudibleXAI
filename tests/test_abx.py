@@ -6,8 +6,9 @@ import pandas as pd
 import pytest
 import soundfile as sf
 
-from inaudible.abx import CONTROL_MODEL, CONTROL_OFFSET_DB, delete_below, make, score
+from inaudible.abx import CONTROL_MODEL, CONTROL_OFFSET_DB, delete_below, make, score, set_level
 from inaudible.deletion import delete_subthreshold
+from inaudible.experiment import playback_level
 from inaudible.masking import build_masking
 
 SR = 44100
@@ -59,6 +60,23 @@ def test_controls_do_not_depend_on_the_masking_model(paths, tmp_path):
         control = t["condition"] == "control"
         model, offset = (CONTROL_MODEL, CONTROL_OFFSET_DB) if control else ("lin_abdulla", 0.0)
         assert np.allclose(y, delete_below(x, SR, model, 96.0, offset), atol=1e-6)
+
+
+def test_set_level_gives_the_deletion_of_a_job_with_clip_level_db():
+    x = clip(0, level=0.001)
+    scaled = set_level(x, 96.0, 65.0)
+    assert playback_level(scaled, {"playback_db": 96.0})[1] == pytest.approx(65.0)
+    job_level, _ = playback_level(x, {"clip_level_db": 65.0})
+    expected = delete_subthreshold(x, build_masking("lin_abdulla", SR, 512, job_level)).deleted
+    actual = delete_below(scaled, SR, "lin_abdulla", 96.0, 0.0)
+    assert np.allclose(actual, expected * scaled[1] / x[1])
+
+
+def test_the_name_of_the_test_has_the_source_and_the_level(paths, tmp_path):
+    names = {(None, "bin"): "hsn-mpeg1-96-seed0", (65.0, "band"): "hsn-mpeg1-clip65-band-seed0"}
+    for (level, rule), name in names.items():
+        make(paths, tmp_path / "out", 1, 0, 0, "mpeg1", 96.0, level, "hsn", rule)
+        assert f'"test": "{name}"' in (tmp_path / "out" / "index.html").read_text(encoding="utf-8")
 
 
 def test_make_needs_sufficient_clips(paths, tmp_path):
