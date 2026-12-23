@@ -29,6 +29,9 @@ def synthesize(spec: np.ndarray, n_fft: int, length: int) -> np.ndarray:
     return out
 
 
+RULES = ("bin", "band")
+
+
 @dataclass
 class Deletion:
     """The result of a sub-threshold deletion of one clip."""
@@ -48,11 +51,36 @@ class Deletion:
         return float(power[~self.audible].sum() / power.sum())
 
 
-def delete_subthreshold(x: np.ndarray, model: MaskingModel) -> Deletion:
-    """Remove all bins of x below the masking threshold of x."""
+def softest_bins(x_db: np.ndarray, threshold_db: np.ndarray, model: MaskingModel) -> np.ndarray:
+    """The softest bins of each frame and critical band, while their summed power is below the lowest threshold in it.
+
+    The bins below the threshold are inaudible one by one, but their sum in a band can be audible. MPEG layer II also
+    compares the noise summed over a subband with the minimum threshold in that subband.
+    """
+    power, thr = 10 ** (x_db / 10), 10 ** (threshold_db / 10)
+    band = np.floor(model.z).astype(int)
+    soft = np.zeros(x_db.shape, dtype=bool)
+    for b in np.unique(band):
+        lines = band == b
+        order = power[lines].argsort(axis=0)
+        total = np.take_along_axis(power[lines], order, axis=0).cumsum(axis=0)
+        part = np.zeros(order.shape, dtype=bool)
+        np.put_along_axis(part, order, total < thr[lines].min(axis=0), axis=0)
+        soft[lines] = part
+    return soft
+
+
+def delete_subthreshold(x: np.ndarray, model: MaskingModel, rule: str = "bin") -> Deletion:
+    """Remove the bins of x below the masking threshold of x.
+
+    The rule "bin" compares each bin with the threshold. The rule "band" compares the sum of the removed bins in each
+    critical band with the threshold (see softest_bins).
+    """
+    if rule not in RULES:
+        raise ValueError(f"the rule is {rule}, but it must be one of {RULES}")
     spec = analyze(x, model.n_fft)
     x_db, thr = model.threshold(np.abs(spec) ** 2)
-    audible = x_db >= thr
+    audible = ~softest_bins(x_db, thr, model) if rule == "band" else x_db >= thr
     deleted = synthesize(np.where(audible, spec, 0), model.n_fft, len(x))
     return Deletion(deleted, audible, x_db, thr)
 

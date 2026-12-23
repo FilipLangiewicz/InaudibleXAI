@@ -10,10 +10,10 @@ The procedure for a job is in `KAGGLE.md` (sections 6 and 8). In short:
 
 ## The grid of T3
 
-Each job of T3 to T6 runs the 4 variants of `jobs/grid.yaml`: 2 masking models and 2 playback levels. To use the grid in a job, do these steps:
+Each job of T3 to T6 runs the 4 variants of `jobs/grid.yaml`: 2 masking models and 2 playback levels. All variants use the deletion rule `band` (`docs/refuting_result.md`). To use the grid in a job, do these steps:
 
 1. Add the line `grid: jobs/grid.yaml` to the job config.
-2. Remove `masking.model` and `masking.playback_db` from the job config. The grid sets them.
+2. Remove `masking.model`, `masking.playback_db` and `masking.rule` from the job config. The grid sets them.
 3. In `run.py`, get the variants with `load_variants(<codename>)`. Use `cfg["codename"]` as the name of the output folder.
 
 ```python
@@ -27,7 +27,7 @@ for cfg in load_variants("ast-esc50-v5"):
 
 A check outside the shared grid has its own values in the job config, for example `grid: {masking.model: [mpeg1, lin_abdulla]}`. The key `masking.clip_level_db` gives each clip the same SPL. It replaces `masking.playback_db`.
 
-The codename of a variant is `<codename>-<model>-<level>`, for example `ast-esc50-v5-lin_abdulla-92`. The `config.yaml` of each variant has the key `variant` with its grid values. `just fetch` records each variant as one MLflow run, with the tags `job` and `variant`.
+The codename of a variant is `<codename>-<model>-<level>-<rule>`, for example `ast-esc50-v6-lin_abdulla-92-band`. The jobs before 2026-12-23 used the rule `bin`, and their codenames have no rule. The `config.yaml` of each variant has the key `variant` with its grid values. `just fetch` records each variant as one MLflow run, with the tags `job` and `variant`.
 
 ## The commit of a job
 

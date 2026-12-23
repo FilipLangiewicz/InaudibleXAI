@@ -57,6 +57,22 @@ The two masking models (config key `masking.model`):
 
 `src/inaudible/masking.py` describes the differences between the paper of Qin et al. and their code.
 
+## The deletion rule
+
+Decision of 2026-12-23: all new jobs use one deletion rule, the rule `band` (config key `masking.rule`, set in `jobs/grid.yaml`). The jobs before this date used the rule `bin`.
+
+| Rule | What it removes | Is it audible? (ABX, 96 dB, one listener) |
+|---|---|---|
+| `bin` (old) | Each bin below the threshold (the definition of the card). Dompteur uses the same rule. | Yes: ESC-50 with `mpeg1` (36 of 40), birds with `lin_abdulla` (40 of 40). Not shown: ESC-50 with `lin_abdulla` (21 of 40). |
+| `band` | The softest bins of each frame and critical band, while their sum is below the lowest threshold in the band. | Not shown: birds with `mpeg1` (21 of 40) and `lin_abdulla` (18 of 40). |
+
+- The reason: H1 is about sound that a human cannot hear. The card says that the listener hears no change, and its first step is to confirm this by ear. The rule `bin` does not always pass this check.
+- MPEG layer II also compares the noise summed over a subband with the minimum threshold in the subband. The thresholds do not change.
+- We selected the rule `band` after the results of 6 models with the rule `bin`, but before any result of a model with the rule `band`. The listening tests are the reason, not the results of the models. The paper must say this.
+- The refuting result keeps the words of the card. The rule `band` now makes the sub-threshold deletion for it.
+- The results with the rule `bin` stay in the repository. They show why the rule changed. We do not run new jobs with this rule.
+- The margin of 5 %, the levels, the masking models and the steps of the decision do not change.
+
 ## The controls
 
 All controls come from the project card:
