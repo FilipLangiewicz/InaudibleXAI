@@ -106,6 +106,27 @@ def test_band_check_sums_the_residual_over_each_band():
 
 
 @BOTH_MODELS
+def test_band_rule_keeps_the_sum_of_the_removed_bins_below_the_threshold(model_cls):
+    model = model_cls(SR, N_FFT)
+    x = 0.01 * np.random.default_rng(0).normal(size=SR // 2)
+    single, summed = delete_subthreshold(x, model), delete_subthreshold(x, model, rule="band")
+    assert 0 < summed.fraction_bins_deleted < single.fraction_bins_deleted
+    assert not (~summed.audible & single.audible).any()
+    power, thr = 10 ** (summed.spectrum_db / 10), 10 ** (summed.threshold_db / 10)
+    band = np.floor(model.z).astype(int)
+    for b in np.unique(band):
+        removed = np.where(summed.audible, 0, power)[band == b].sum(axis=0)
+        assert (removed < thr[band == b].min(axis=0)).all()
+    over = [noise_to_mask(x, d.deleted, d.threshold_db, model)["fraction_bands_audible"] for d in (single, summed)]
+    assert over[1] < over[0] / 2
+
+
+def test_unknown_deletion_rule_is_an_error():
+    with pytest.raises(ValueError, match="the rule is sum"):
+        delete_subthreshold(np.zeros(SR), Model1(SR, N_FFT), rule="sum")
+
+
+@BOTH_MODELS
 def test_random_deletion_has_the_same_count_in_each_band(model_cls):
     rng = np.random.default_rng(0)
     model = model_cls(SR, N_FFT)

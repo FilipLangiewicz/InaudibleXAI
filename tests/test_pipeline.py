@@ -112,7 +112,7 @@ def test_expand_grid_rejects_a_value_in_two_places():
 
 def test_shared_grid_is_the_grid_of_t3():
     grid = yaml.safe_load((experiment.PROJECT_DIR / "jobs" / "grid.yaml").read_text())
-    assert grid == GRID
+    assert grid == {**GRID, "masking.rule": ["band"]}
 
 
 def test_load_variants(tmp_path, monkeypatch):
@@ -145,6 +145,17 @@ def test_clip_level_gives_each_clip_the_same_spl(tmp_path, audio_dir):
     cfg["masking"]["playback_db"] = 96.0
     with pytest.raises(ValueError, match="playback_db or clip_level_db"):
         experiment.process_clips(cfg, tmp_path / "out", audio_dir)
+
+
+def test_the_config_selects_the_deletion_rule(tmp_path, audio_dir):
+    deleted = {}
+    for rule in (None, "bin", "band"):
+        cfg = base_config()
+        cfg["masking"].update({"model": "mpeg1", "playback_db": 96.0} | ({"rule": rule} if rule else {}))
+        audio = experiment.process_clips(cfg, tmp_path / "out", audio_dir)
+        deleted[rule] = audio.stats["fraction_bins_deleted"]
+    assert deleted[None].equals(deleted["bin"])
+    assert (deleted["band"] < deleted["bin"]).all()
 
 
 def test_clip_level_does_not_depend_on_the_gain_of_the_recorder():
