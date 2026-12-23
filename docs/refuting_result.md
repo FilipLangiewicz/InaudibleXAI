@@ -70,6 +70,7 @@ Decision of 2026-12-23: all new jobs use one deletion rule, the rule `band` (con
 - MPEG layer II also compares the noise summed over a subband with the minimum threshold in the subband. The thresholds do not change.
 - We selected the rule `band` after the results of 6 models with the rule `bin`, but before any result of a model with the rule `band`. The listening tests are the reason, not the results of the models. The paper must say this.
 - The refuting result keeps the words of the card. The rule `band` now makes the sub-threshold deletion for it.
+- The attribution mass (H2) uses the same bins: the bins that the rule `band` removes from the clip (`~Deletion.audible` in the code). Thus H1 and H2 are about the same sound. We decided this on 2026-12-23, before the first run of T4. We knew only the mass of random maps. Issue #17 sets the comparison with the random map.
 - The results with the rule `bin` stay in the repository. They show why the rule changed. We do not run new jobs with this rule.
 - The margin of 5 %, the levels, the masking models and the steps of the decision do not change.
 
