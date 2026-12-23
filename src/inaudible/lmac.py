@@ -69,27 +69,40 @@ class MaskDecoder(nn.Module):
 class LMAC:
     """The frozen classifier and the decoder. All spectrograms have the shape (clips, frames, lines)."""
 
-    def __init__(self, classifier: Any, decoder: nn.Module, n_fft: int, hop: int, amp: bool = False) -> None:
+    def __init__(
+        self,
+        classifier: Any,
+        decoder: nn.Module,
+        n_fft: int,
+        hop: int,
+        amp: bool = False,
+        amp_decoder: bool | None = None,
+    ) -> None:
         self.classifier = classifier.eval().requires_grad_(False)
         self.decoder = decoder
         self.n_fft, self.hop, self.amp = n_fft, hop, amp
+        # The outputs of the decoder can be larger than the maximum of float16, so it has its own setting.
+        self.amp_decoder = amp if amp_decoder is None else amp_decoder
 
     def spectrum(self, waves: torch.Tensor) -> torch.Tensor:
         window = torch.hann_window(self.n_fft, device=waves.device)
         return torch.stft(waves, self.n_fft, self.hop, window=window, return_complex=True).transpose(1, 2)
 
-    def _autocast(self, device: torch.device) -> torch.autocast:
-        return torch.autocast(device.type, torch.float16, enabled=self.amp)
+    @staticmethod
+    def _autocast(device: torch.device, enabled: bool) -> torch.autocast:
+        return torch.autocast(device.type, torch.float16, enabled=enabled)
 
     def classify(self, magnitude: torch.Tensor) -> tuple[torch.Tensor, list[torch.Tensor]]:
         # The power of a loud line is larger than the maximum of float16, so autocast starts after the log.
         log_mel = self.classifier.power_to_log_mel(magnitude**2)
-        with self._autocast(magnitude.device):
+        with self._autocast(magnitude.device, self.amp):
             logits, maps = self.classifier.forward_maps(log_mel)
         return logits.float(), maps
 
     def mask(self, maps: list[torch.Tensor], shape: tuple[int, int]) -> torch.Tensor:
-        with self._autocast(maps[0].device):
+        if not self.amp_decoder:
+            maps = [m.float() for m in maps]
+        with self._autocast(maps[0].device, self.amp_decoder):
             logits = self.decoder(maps, shape)
         return torch.sigmoid(logits.float())
 
@@ -192,6 +205,66 @@ def load_waves(filenames: list[str], sample_rate: int, audio_dir: Path) -> np.nd
     return np.stack(waves)
 
 
+def load_data(
+    cfg: dict, sample_rate: int, cache_dir: Path
+) -> tuple[dict[str, np.ndarray], list[np.ndarray], np.ndarray]:
+    """The clips of each split, the noise files, and the validation clips with noise."""
+    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
+    parts = {s: load_waves(g["filename"].tolist(), sample_rate, cache_dir) for s, g in clips.groupby("split")}
+    # Two decoders with the same data seed differ only in the random start and in the order of the training.
+    data_seed = cfg["data"].get("seed", cfg["seed"])
+    noise = [
+        _resample(*read_audio(p), sample_rate).astype(np.float32)  # type: ignore[call-arg]
+        for p in download_wham_noise(cfg["data"]["n_noise"], data_seed, cache_dir / "wham")
+    ]
+    # The validation noise is the same in each epoch.
+    valid = parts["valid"]
+    valid_noise = random_noise(noise, len(valid), valid.shape[1], np.random.default_rng(data_seed))
+    return parts, noise, mix_noise(torch.from_numpy(valid), torch.from_numpy(valid_noise)).numpy()
+
+
+def load_decoder(path: Path, device: str) -> MaskDecoder:
+    """The decoder with the weights of a training job. The weights in the file have float16, the decoder has float32."""
+    decoder = MaskDecoder().to(device)
+    decoder.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+    return decoder.eval().requires_grad_(False)
+
+
+@torch.no_grad()
+def compute_masks(lmac: LMAC, waves: np.ndarray, batch_size: int) -> np.ndarray:
+    """The mask of each clip: (clips, frames, lines)"""
+    device = next(lmac.decoder.parameters()).device
+    masks = []
+    for i in range(0, len(waves), batch_size):
+        magnitude = lmac.spectrum(torch.from_numpy(waves[i : i + batch_size]).to(device)).abs()
+        masks.append(lmac.mask(lmac.classify(magnitude)[1], magnitude.shape[1:]).cpu().numpy())
+    return np.concatenate(masks)
+
+
+def layer_ranges(lmac: LMAC, waves: np.ndarray, batch_size: int) -> pd.DataFrame:
+    """The largest absolute output of each convolution and the share of its outputs that are not finite."""
+    rows: list[dict[str, Any]] = []
+
+    def record(name: str) -> Any:
+        def hook(module: nn.Module, inputs: Any, output: torch.Tensor) -> None:
+            finite = output.isfinite()
+            largest = output.abs().where(finite, 0).max().item()
+            rows.append({"layer": name, "largest": largest, "not_finite": 1 - finite.float().mean().item()})
+
+        return hook
+
+    hooks = [
+        layer.register_forward_hook(record(f"{part}.{name}"))
+        for part, network in [("classifier", lmac.classifier), ("decoder", lmac.decoder)]
+        for name, layer in network.named_modules()
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+    compute_masks(lmac, waves, batch_size)
+    for h in hooks:
+        h.remove()
+    return pd.DataFrame(rows).groupby("layer", sort=False).agg({"largest": "max", "not_finite": "mean"}).reset_index()
+
+
 def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda") -> dict[str, float]:
     """Train the decoder for PANNs and write the results into out_dir.
 
@@ -206,23 +279,13 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
     size, weights = tcfg["batch_size"], tcfg["loss_weights"]
     classifier = PANNsClassifier(device, size)
     clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
-    parts = {
-        s: load_waves(g["filename"].tolist(), classifier.sample_rate, cache_dir) for s, g in clips.groupby("split")
-    }
-    # Two decoders with the same data seed differ only in the random start and in the order of the training.
+    parts, noise, valid_waves = load_data(cfg, classifier.sample_rate, cache_dir)
     data_seed = cfg["data"].get("seed", cfg["seed"])
-    noise = [
-        _resample(*read_audio(p), classifier.sample_rate).astype(np.float32)  # type: ignore[call-arg]
-        for p in download_wham_noise(cfg["data"]["n_noise"], data_seed, cache_dir / "wham")
-    ]
     rng = np.random.default_rng(cfg["seed"])
     torch.manual_seed(cfg["seed"])
     length = parts["train"].shape[1]
-    # The validation noise is the same in each epoch.
-    valid_noise = random_noise(noise, len(parts["valid"]), length, np.random.default_rng(data_seed))
-    valid_waves = mix_noise(torch.from_numpy(parts["valid"]), torch.from_numpy(valid_noise)).numpy()
 
-    lmac = LMAC(classifier.model, MaskDecoder().to(device), WINDOW, HOP, tcfg["amp"])
+    lmac = LMAC(classifier.model, MaskDecoder().to(device), WINDOW, HOP, tcfg["amp"], tcfg.get("amp_decoder"))
     optimizer = torch.optim.Adam(lmac.decoder.parameters(), lr=tcfg["lr"], weight_decay=tcfg["weight_decay"])
     schedule = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=3)
     scaler = torch.amp.GradScaler("cuda", enabled=tcfg["amp"])
@@ -231,7 +294,7 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
     for epoch in range(1, tcfg["epochs"] + 1):
         t0 = time.time()
         order = rng.permutation(len(parts["train"]))
-        train_loss = 0.0
+        train_loss, bad_steps = 0.0, 0
         for step in range(n_steps):
             batch = parts["train"][order[step * size : (step + 1) * size]]
             waves = mix_noise(
@@ -244,8 +307,9 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             scaler.step(optimizer)
             scaler.update()
             train_loss += loss.item() / n_steps
+            bad_steps += not np.isfinite(loss.item())
         seconds = time.time() - t0
-        row = {"epoch": epoch, "seconds": seconds, "train_loss": train_loss}
+        row = {"epoch": epoch, "seconds": seconds, "train_loss": train_loss, "bad_steps": bad_steps}
         row |= evaluate(lmac, valid_waves, size, weights, data_seed)
         history.append(row)
         if row["loss"] == min(h["loss"] for h in history[1:]):
@@ -261,6 +325,7 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
 
     lmac.decoder.load_state_dict(torch.load(out_dir / "decoder.pt", map_location=device, weights_only=True))
     lmac.decoder.eval()
+    lmac.amp = lmac.amp_decoder = False  # Digital silence gives outputs that are too large for float16.
     listening = out_dir / "listening"
     listening.mkdir(exist_ok=True)
     chosen = (

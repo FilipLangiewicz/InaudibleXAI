@@ -45,6 +45,36 @@ def tones(n: int, seed: int) -> "torch.Tensor":
     return torch.from_numpy((a + b).astype(np.float32))
 
 
+def test_float16_only_in_the_part_that_uses_it():
+    seen = {}
+
+    class Decoder(torch.nn.Module):
+        def forward(self, maps, shape):
+            seen["map"] = maps[0].dtype
+            seen["autocast"] = torch.is_autocast_enabled("cpu")
+            return torch.zeros(len(maps[0]), *shape)
+
+    maps = [torch.ones(1, 1, 2, 2, dtype=torch.float16)]
+    for amp, amp_decoder, dtype in [(True, False, torch.float32), (True, None, torch.float16)]:
+        LMAC(TwoBands(), Decoder(), WINDOW, HOP, amp, amp_decoder).mask(maps, (4, 4))
+        assert seen == {"map": dtype, "autocast": amp_decoder is None}
+
+
+def test_layer_ranges_finds_the_layer_with_too_large_outputs():
+    decoder = MaskDecoder(DIM)
+    waves = tones(3, 0).numpy()
+    lmac = LMAC(TwoBands(), decoder, WINDOW, HOP)
+    ranges = lmac_module.layer_ranges(lmac, waves, 2).set_index("layer")
+    assert len(ranges) == 9
+    assert (ranges["not_finite"] == 0).all()
+    assert np.isfinite(lmac_module.compute_masks(lmac, waves, 2)).all()
+    with torch.no_grad():
+        decoder.main[1].bias.fill_(float("inf"))
+    ranges = lmac_module.layer_ranges(lmac, waves, 2).set_index("layer")
+    assert ranges.loc["decoder.main.0", "not_finite"] == 0
+    assert ranges.loc["decoder.main.1", "not_finite"] == 1
+
+
 @pytest.mark.parametrize("seconds", [1.0, 5.0])
 def test_decoder_gives_one_value_for_each_bin(seconds):
     frames = int(seconds * SR) // HOP + 1

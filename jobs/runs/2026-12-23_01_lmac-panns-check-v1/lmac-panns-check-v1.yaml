@@ -1,0 +1,29 @@
+# Issue #25, a check of the decoders of lmac-panns-v1: float16 and float32, clean clips and clips with noise.
+# The job also measures the time of a training step for each precision.
+experiment: t6-lmac
+seed: 0
+data:
+  clip_list: data/clips/esc50_lmac.csv  # ESC-50 folds 1 to 3
+  audit_list: data/clips/esc50_t3_800.csv  # only the count of the clips with digital silence
+  n_noise: 2000  # the same noise as in the training
+  seed: 0
+decoders: [lmac-panns-v1-s0, lmac-panns-v1-s1]
+training:
+  epochs: 2  # the time comes from epoch 2
+  steps_per_epoch: 10
+  batch_size: 16
+  lr: 0.0002
+  weight_decay: 0.000002
+  halve_from_epoch: 100
+  loss_weights:
+    in: 4.0
+    out: 0.2
+    mask: 6.4
+timing:
+  n_noise: 100
+  variants:
+    - {amp: true, amp_decoder: false, benchmark: false}
+    - {amp: true, amp_decoder: false, benchmark: true}
+    - {amp: false, amp_decoder: true, benchmark: false}
+    - {amp: false, amp_decoder: false, benchmark: true}
+n_listen: 0
