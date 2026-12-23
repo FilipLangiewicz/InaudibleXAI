@@ -1,0 +1,24 @@
+experiment: t3-birds
+seed: 0
+data:
+  source: hsn
+  clip_list: data/clips/hsn_t3_800.csv
+masking:
+  n_fft: 512
+  model: mpeg1
+  playback_db: 96.0
+  rule: band
+audibility:
+  visqol: false
+model:
+  name: birdnet
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: birdnet-hsn-v4-mpeg1-96-band
+job: birdnet-hsn-v4
+variant:
+  masking.model: mpeg1
+  masking.playback_db: 96.0
+  masking.rule: band

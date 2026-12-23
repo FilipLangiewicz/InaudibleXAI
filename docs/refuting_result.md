@@ -105,6 +105,8 @@ The card does not give a number for "within the between-clip control". The team 
 
 We added step 5 on 2026-12-22. The first case is BEATs with `lin_abdulla` at 92 dB: 5.4 % [4.0, 7.0] on 300 clips. The second run uses the 800 clips of ESC-50 folds 4 and 5. Its result is 5.5 % [4.7, 6.4]. Thus the final verdict is "not clear".
 
+With the rule "band", two variants of the birds are "not clear" on 300 clips: BirdNET with `mpeg1` at 96 dB (4.3 % [3.6, 5.1]) and AST-BirdSet with `lin_abdulla` at 96 dB (4.8 % [4.3, 5.3]). We fixed the second run on 2026-12-23, before its start: 800 clips (`data/clips/hsn_t3_800.csv`). The list includes the 300 clips. The final verdict of BirdNET is "within" (4.3 % [3.9, 4.8]). The final verdict of AST-BirdSet is "not clear" (4.7 % [4.4, 5.02]).
+
 The margin of 5 % is a decision of the team. It is the same value as in the first version of this file. The rows `deletion_vs_between` of `summary.csv` give the ratio, its interval and the verdict.
 
 We set the rule for the attribution mass before T4.

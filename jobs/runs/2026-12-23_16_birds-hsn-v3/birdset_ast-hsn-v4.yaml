@@ -1,0 +1,20 @@
+# T3 (issue #14). The one variant of birdset_ast-hsn-v3 with the verdict "not clear", on 800 clips (docs/refuting_result.md).
+experiment: t3-birds
+grid:
+  masking.model: [lin_abdulla]
+  masking.playback_db: [96.0]
+  masking.rule: [band]
+seed: 0
+data:
+  source: hsn
+  clip_list: data/clips/hsn_t3_800.csv
+masking:
+  n_fft: 512
+audibility:
+  visqol: false  # birdset_ast-hsn-v3 has ViSQOL for this variant, and the verdict does not use it
+model:
+  name: birdset_ast
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)

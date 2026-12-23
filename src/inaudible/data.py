@@ -162,3 +162,6 @@ if __name__ == "__main__":
     esc50.to_csv(lists / "esc50_t3_800.csv", index=False, lineterminator="\n")
     birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 300, 10, seed=0)
     birds.to_csv(lists / "hsn_t3.csv", index=False, lineterminator="\n")
+    # The same selection with more clips, for a result that is not clear on 300 clips. It includes the 300 clips.
+    birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 800, 0, seed=0)
+    birds.to_csv(lists / "hsn_t3_800.csv", index=False, lineterminator="\n")

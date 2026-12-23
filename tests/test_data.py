@@ -57,3 +57,6 @@ def test_the_clip_lists_of_t3():
     assert set(esc50["filename"]) < set(more["filename"])
     birds = pd.read_csv(PROJECT_DIR / "data/clips/hsn_t3.csv")
     assert len(birds) == 300 and birds["filename"].is_unique and birds["listen"].sum() == 10
+    more = pd.read_csv(PROJECT_DIR / "data/clips/hsn_t3_800.csv")
+    assert len(more) == 800 and more["filename"].is_unique
+    assert set(birds["filename"]) < set(more["filename"])
