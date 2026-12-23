@@ -1,0 +1,25 @@
+experiment: t3-tagging
+seed: 0
+data:
+  source: esc50
+  clip_list: data/clips/esc50_t3.csv
+masking:
+  n_fft: 512
+  model: lin_abdulla
+  playback_db: 92.0
+  rule: band
+audibility:
+  visqol: true
+model:
+  name: ast
+  checkpoint: MIT/ast-finetuned-audioset-10-10-0.4593
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: ast-esc50-v6-lin_abdulla-92-band
+job: ast-esc50-v6
+variant:
+  masking.model: lin_abdulla
+  masking.playback_db: 92.0
+  masking.rule: band
