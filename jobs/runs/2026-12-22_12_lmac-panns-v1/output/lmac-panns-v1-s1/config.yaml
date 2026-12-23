@@ -1,0 +1,19 @@
+experiment: t6-lmac
+seed: 1
+data:
+  clip_list: data/clips/esc50_lmac.csv
+  n_noise: 2000
+  seed: 0
+training:
+  epochs: 200
+  batch_size: 16
+  lr: 0.0002
+  weight_decay: 2.0e-06
+  halve_from_epoch: 100
+  amp: true
+  loss_weights:
+    in: 4.0
+    out: 0.2
+    mask: 6.4
+n_listen: 10
+codename: lmac-panns-v1-s1
