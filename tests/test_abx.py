@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import soundfile as sf
 
-from inaudible.abx import delete_below, make, score
+from inaudible.abx import CONTROL_MODEL, CONTROL_OFFSET_DB, delete_below, make, score
 from inaudible.deletion import delete_subthreshold
 from inaudible.masking import build_masking
 
@@ -49,6 +49,16 @@ def test_make_gives_the_same_trials_for_each_listener(paths, tmp_path):
         a, _ = sf.read(tmp_path / "one" / f"{t['trial']:02d}_a.wav")
         b, _ = sf.read(tmp_path / "one" / f"{t['trial']:02d}_b.wav")
         assert a.shape == b.shape and not np.array_equal(a, b)
+
+
+def test_controls_do_not_depend_on_the_masking_model(paths, tmp_path):
+    trials = make(paths, tmp_path / "out", 3, 3, seed=0, model="lin_abdulla", playback_db=96.0)
+    for t in trials:
+        x, _ = sf.read(tmp_path / t["filename"])
+        y, _ = sf.read(tmp_path / "out" / f"{t['trial']:02d}_b.wav")
+        control = t["condition"] == "control"
+        model, offset = (CONTROL_MODEL, CONTROL_OFFSET_DB) if control else ("lin_abdulla", 0.0)
+        assert np.allclose(y, delete_below(x, SR, model, 96.0, offset), atol=1e-6)
 
 
 def test_make_needs_sufficient_clips(paths, tmp_path):
