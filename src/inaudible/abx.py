@@ -5,8 +5,9 @@ A (original), B (deletion) and X (one of the two), and saves the answers as a CS
 score() applies the one-sided binomial test to the CSV files.
 
 The order of the clips is the same for each listener. The page selects X at random for each listener.
-Some trials are controls: they remove also the bins up to CONTROL_OFFSET_DB above the threshold. If a listener
-does not hear the controls, the result of this listener does not show that the deletion is inaudible.
+Some trials are controls: they remove also the bins up to CONTROL_OFFSET_DB above the threshold of CONTROL_MODEL.
+If a listener does not hear the controls, the result of this listener does not show that the deletion is inaudible.
+The controls test the listener and the headphones. Thus they do not depend on the masking model of the test.
 """
 
 import argparse
@@ -24,6 +25,7 @@ from inaudible.data import download_esc50, read_audio
 from inaudible.deletion import analyze, synthesize
 from inaudible.masking import build_masking
 
+CONTROL_MODEL = "mpeg1"
 CONTROL_OFFSET_DB = 6.0
 TONE_DBFS = -20.0
 N_FFT = 512  # The value of all jobs.
@@ -58,7 +60,7 @@ def make(
             if path is None:
                 raise ValueError(f"only {len(trials)} of {len(offsets)} trials: there are not sufficient clips")
             x, sr = read_audio(paths[path])
-            y = delete_below(x, sr, model, playback_db, offset)
+            y = delete_below(x, sr, CONTROL_MODEL if offset else model, playback_db, offset)
             # A clip that is too loud for the converter gets a distortion. This can be a cue.
             if max(_true_peak(x), _true_peak(y)) < 1:
                 break
