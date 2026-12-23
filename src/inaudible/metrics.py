@@ -39,8 +39,8 @@ def output_change(a: np.ndarray, b: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def faithfulness(logits: np.ndarray, masked_in: np.ndarray, masked_out: np.ndarray) -> dict[str, float]:
-    """The faithfulness of an explanation, as L-MAC reports it (Paissan et al. 2024, section 3.1).
+def faithfulness_of_clips(logits: np.ndarray, masked_in: np.ndarray, masked_out: np.ndarray) -> dict[str, np.ndarray]:
+    """The faithfulness of each explanation, as L-MAC reports it (Paissan et al. 2024, section 3.1).
 
     The three arrays (clips, classes) are the logits for the clip, for the part inside the mask and for the part
     outside the mask. c is the decision for the clip, and p is its softmax probability.
@@ -54,12 +54,17 @@ def faithfulness(logits: np.ndarray, masked_in: np.ndarray, masked_out: np.ndarr
     rows = np.arange(len(c))
     p, p_in, p_out = (softmax(a)[rows, c] for a in (logits, masked_in, masked_out))
     return {
-        "fidelity_in": float((masked_in.argmax(axis=-1) == c).mean()),
-        "average_increase": float((p_in > p).mean()),
-        "average_drop": float((np.maximum(p - p_in, 0) / p).mean()),
-        "average_gain": float((np.maximum(p_in - p, 0) / np.maximum(1 - p, 1e-12)).mean()),
-        "faithfulness": float((p - p_out).mean()),
+        "fidelity_in": (masked_in.argmax(axis=-1) == c).astype(float),
+        "average_increase": (p_in > p).astype(float),
+        "average_drop": np.maximum(p - p_in, 0) / p,
+        "average_gain": np.maximum(p_in - p, 0) / np.maximum(1 - p, 1e-12),
+        "faithfulness": p - p_out,
     }
+
+
+def faithfulness(logits: np.ndarray, masked_in: np.ndarray, masked_out: np.ndarray) -> dict[str, float]:
+    """The mean over the clips of faithfulness_of_clips()."""
+    return {k: float(v.mean()) for k, v in faithfulness_of_clips(logits, masked_in, masked_out).items()}
 
 
 def between_clip_pairs(n: int, rng: np.random.Generator) -> np.ndarray:

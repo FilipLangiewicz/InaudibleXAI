@@ -70,8 +70,12 @@ def softest_bins(x_db: np.ndarray, threshold_db: np.ndarray, model: MaskingModel
     return soft
 
 
-def delete_subthreshold(x: np.ndarray, model: MaskingModel, rule: str = "bin") -> Deletion:
+def delete_subthreshold(
+    x: np.ndarray, model: MaskingModel, rule: str = "bin", threshold_db: np.ndarray | None = None
+) -> Deletion:
     """Remove the bins of x below the masking threshold of x.
+
+    threshold_db gives the threshold of another sound instead, for example of the mix in which a listener hears x.
 
     The rule "bin" compares each bin with the threshold. The rule "band" compares the sum of the removed bins in each
     critical band with the threshold (see softest_bins).
@@ -79,7 +83,8 @@ def delete_subthreshold(x: np.ndarray, model: MaskingModel, rule: str = "bin") -
     if rule not in RULES:
         raise ValueError(f"the rule is {rule}, but it must be one of {RULES}")
     spec = analyze(x, model.n_fft)
-    x_db, thr = model.threshold(np.abs(spec) ** 2)
+    power = np.abs(spec) ** 2
+    x_db, thr = model.threshold(power) if threshold_db is None else (model.to_db(power), threshold_db)
     audible = ~softest_bins(x_db, thr, model) if rule == "band" else x_db >= thr
     deleted = synthesize(np.where(audible, spec, 0), model.n_fft, len(x))
     return Deletion(deleted, audible, x_db, thr)

@@ -83,6 +83,19 @@ def test_layer_ranges_finds_the_layer_with_too_large_outputs():
     assert ranges.loc["decoder.main.1", "not_finite"] == 1
 
 
+def test_explain_clips_gives_the_explanation_and_a_random_control():
+    waves = tones(3, 0).numpy()
+    lmac = LMAC(TwoBands(), MaskDecoder(DIM), WINDOW, HOP)
+    full, random = lmac_module.explain_clips(lmac, waves, 2, seed=0)
+    assert full.shape == random.shape == waves.shape
+    assert np.allclose(full[2], lmac.explain(torch.from_numpy(waves[2:]))[0].numpy(), atol=1e-5)
+    assert not np.allclose(full, random, atol=1e-3)
+    with torch.no_grad():
+        lmac.decoder.head[-1].bias.fill_(float("nan"))
+    with pytest.raises(ValueError, match="not finite"):
+        lmac_module.explain_clips(lmac, waves, 2, seed=0)
+
+
 @pytest.mark.parametrize("seconds", [1.0, 5.0])
 def test_decoder_gives_one_value_for_each_bin(seconds):
     frames = int(seconds * SR) // HOP + 1

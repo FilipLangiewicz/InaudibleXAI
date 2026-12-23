@@ -138,10 +138,14 @@ class LMAC:
     @torch.no_grad()
     def explain(self, waves: torch.Tensor) -> torch.Tensor:
         """The explanation as audio (equation 3): the masked magnitude with the phase of the clip."""
+        magnitude = self.spectrum(waves).abs()
+        return self.apply(waves, self.mask(self.classify(magnitude)[1], magnitude.shape[1:]))
+
+    @torch.no_grad()
+    def apply(self, waves: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """The part of the clips inside the mask, as audio."""
         spectrum = self.spectrum(waves)
-        magnitude = spectrum.abs()
-        mask = self.mask(self.classify(magnitude)[1], magnitude.shape[1:])
-        part = torch.polar(self.masked(magnitude, mask), spectrum.angle()).transpose(1, 2)
+        part = torch.polar(self.masked(spectrum.abs(), mask), spectrum.angle()).transpose(1, 2)
         window = torch.hann_window(self.n_fft, device=waves.device)
         return torch.istft(part, self.n_fft, self.hop, window=window, length=waves.shape[1])
 
@@ -248,6 +252,25 @@ def compute_masks(lmac: LMAC, waves: np.ndarray, batch_size: int) -> np.ndarray:
         magnitude = lmac.spectrum(torch.from_numpy(waves[i : i + batch_size]).to(device)).abs()
         masks.append(lmac.mask(lmac.classify(magnitude)[1], magnitude.shape[1:]).cpu().numpy())
     return np.concatenate(masks)
+
+
+@torch.no_grad()
+def explain_clips(lmac: LMAC, waves: np.ndarray, batch_size: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """The explanation of each clip as audio, and a control: the same with the bins of the mask in random order."""
+    device = next(lmac.decoder.parameters()).device
+    generator = torch.Generator(device).manual_seed(seed)
+    explanations, random_masks = [], []
+    for i in range(0, len(waves), batch_size):
+        x = torch.from_numpy(waves[i : i + batch_size]).to(device)
+        magnitude = lmac.spectrum(x).abs()
+        mask = lmac.mask(lmac.classify(magnitude)[1], magnitude.shape[1:])
+        if not mask.isfinite().all():
+            raise ValueError("a mask is not finite")
+        flat = mask.flatten(1)
+        order = torch.rand(flat.shape, generator=generator, device=device).argsort(1)
+        explanations.append(lmac.apply(x, mask).cpu().numpy())
+        random_masks.append(lmac.apply(x, flat.gather(1, order).view_as(mask)).cpu().numpy())
+    return np.concatenate(explanations), np.concatenate(random_masks)
 
 
 def layer_ranges(lmac: LMAC, waves: np.ndarray, batch_size: int) -> pd.DataFrame:
