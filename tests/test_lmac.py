@@ -60,6 +60,14 @@ def test_float16_only_in_the_part_that_uses_it():
         assert seen == {"map": dtype, "autocast": amp_decoder is None}
 
 
+def test_mask_is_finite_when_the_last_layer_is_too_large_for_float16():
+    decoder = MaskDecoder(DIM)
+    with torch.no_grad():
+        decoder.head[-1].bias.fill_(1e5)  # The largest value of float16 is 65504.
+    lmac = LMAC(TwoBands(), decoder, WINDOW, HOP, amp=True)
+    assert (lmac_module.compute_masks(lmac, tones(2, 0).numpy(), 2) == 1).all()
+
+
 def test_layer_ranges_finds_the_layer_with_too_large_outputs():
     decoder = MaskDecoder(DIM)
     waves = tones(3, 0).numpy()

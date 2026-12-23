@@ -63,7 +63,11 @@ class MaskDecoder(nn.Module):
         for main, skip, m in zip(self.main, self.skip, reversed(skips), strict=True):
             h = F.relu(main(h))
             h = h + _resize(F.relu(skip(m)), h.shape[-2:])
-        return _resize(self.head(h), shape)[:, 0]
+        h = self.head[:-1](h)
+        # Only the outputs of the last layer are too large for float16 (job lmac-panns-check-v1).
+        with torch.autocast(h.device.type, enabled=False):
+            h = self.head[-1](h.float())
+        return _resize(h, shape)[:, 0]
 
 
 class LMAC:
@@ -81,7 +85,6 @@ class LMAC:
         self.classifier = classifier.eval().requires_grad_(False)
         self.decoder = decoder
         self.n_fft, self.hop, self.amp = n_fft, hop, amp
-        # The outputs of the decoder can be larger than the maximum of float16, so it has its own setting.
         self.amp_decoder = amp if amp_decoder is None else amp_decoder
 
     def spectrum(self, waves: torch.Tensor) -> torch.Tensor:
@@ -325,7 +328,7 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
 
     lmac.decoder.load_state_dict(torch.load(out_dir / "decoder.pt", map_location=device, weights_only=True))
     lmac.decoder.eval()
-    lmac.amp = lmac.amp_decoder = False  # Digital silence gives outputs that are too large for float16.
+    lmac.amp = lmac.amp_decoder = False  # As in the audit.
     listening = out_dir / "listening"
     listening.mkdir(exist_ok=True)
     chosen = (
