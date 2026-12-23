@@ -1,0 +1,24 @@
+experiment: t3-tagging
+seed: 0
+data:
+  source: esc50
+  clip_list: data/clips/esc50_t3.csv
+masking:
+  n_fft: 512
+  model: mpeg1
+  playback_db: 92.0
+  rule: band
+audibility:
+  visqol: true
+model:
+  name: panns
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: panns-esc50-v2-mpeg1-92-band
+job: panns-esc50-v2
+variant:
+  masking.model: mpeg1
+  masking.playback_db: 92.0
+  masking.rule: band
