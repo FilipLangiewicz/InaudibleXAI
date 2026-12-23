@@ -157,7 +157,16 @@ def test_mix_has_the_noise_at_the_level_of_the_clip():
     assert torch.allclose(added.pow(2).mean(1).sqrt(), clips.pow(2).mean(1).sqrt(), rtol=1e-3)
 
 
-def test_train_decoder_writes_all_results(tmp_path, monkeypatch):
+def test_keep_clean_takes_the_given_share_of_the_clips():
+    clips, mixed = torch.zeros(1000, 2), torch.ones(1000, 2)
+    for share in (0.0, 0.5, 1.0):
+        x = lmac_module.keep_clean(clips, mixed, share, np.random.default_rng(0))
+        assert (x[:, 0] == x[:, 1]).all()
+        assert x[:, 0].mean().item() == pytest.approx(share, abs=0.05)
+
+
+@pytest.mark.parametrize("amp", [False, True])
+def test_train_decoder_writes_all_results(tmp_path, monkeypatch, amp):
     def save(names, folder):
         folder.mkdir(exist_ok=True)
         for i, name in enumerate(names):
@@ -174,15 +183,23 @@ def test_train_decoder_writes_all_results(tmp_path, monkeypatch):
     monkeypatch.setattr(lmac_module, "MaskDecoder", lambda: MaskDecoder(DIM))
     classifier = SimpleNamespace(model=model, sample_rate=SR, name="two-bands")
     monkeypatch.setattr("inaudible.models.PANNsClassifier", lambda device, size: classifier)
-    training = {"epochs": 2, "batch_size": 2, "lr": 2e-4, "weight_decay": 2e-6, "halve_from_epoch": 1, "amp": False}
+    training = {"epochs": 2, "batch_size": 2, "lr": 2e-4, "weight_decay": 2e-6, "halve_from_epoch": 1, "amp": amp}
     training["loss_weights"] = {"in": 4.0, "out": 0.2, "mask": 6.4}
-    data = {"clip_list": "clips.csv", "n_noise": 3}
+    data = {"clip_list": "clips.csv", "n_noise": 3, "noise_share": 0.5}
+    evaluate = lmac_module.evaluate
+
+    def evaluate_with_overflow(lmac, *args):
+        return evaluate(lmac, *args) | ({"loss": float("nan")} if lmac.amp else {})
+
+    monkeypatch.setattr(lmac_module, "evaluate", evaluate_with_overflow)
     cfg = {"codename": "smoke", "seed": 0, "data": data, "training": training, "n_listen": 2}
     metrics = lmac_module.train_decoder(cfg, tmp_path / "out", tmp_path / "cache", "cpu")
     history = pd.read_csv(tmp_path / "out" / "history.csv")
     assert history["epoch"].tolist() == [0, 1, 2] and metrics["steps_per_epoch"] == 3
     assert {"loss", "mask_mean", "fidelity_in", "fidelity_in_random", "fidelity_in_uniform"} <= set(history.columns)
+    assert np.isfinite(history["loss"][1:]).all()
     assert metrics["loss"] == pytest.approx(history["loss"][1:].min())
+    assert metrics["clean"]["loss"] != metrics["mix"]["loss"]
     assert json.loads((tmp_path / "out" / "metrics.json").read_text()) == metrics
     assert len(list((tmp_path / "out" / "listening").glob("*_explanation.wav"))) == 4
     weights = torch.load(tmp_path / "out" / "decoder.pt", weights_only=True)

@@ -155,6 +155,12 @@ def mix_noise(clips: torch.Tensor, noise: torch.Tensor) -> torch.Tensor:
     return clips + noise * rms(clips) / rms(noise).clamp(min=1e-8)
 
 
+def keep_clean(clips: torch.Tensor, mixed: torch.Tensor, noise_share: float, rng: np.random.Generator) -> torch.Tensor:
+    """Take each clip with noise with the probability noise_share. Take the other clips clean."""
+    with_noise = torch.from_numpy(rng.random(len(clips)) < noise_share).to(clips.device)
+    return torch.where(with_noise[:, None], mixed, clips)
+
+
 def random_noise(noise: list[np.ndarray], n: int, length: int, rng: np.random.Generator) -> np.ndarray:
     """n random parts of random noise files. A file that is too short is repeated."""
     out = np.empty((n, length), dtype=np.float32)
@@ -268,11 +274,11 @@ def layer_ranges(lmac: LMAC, waves: np.ndarray, batch_size: int) -> pd.DataFrame
     return pd.DataFrame(rows).groupby("layer", sort=False).agg({"largest": "max", "not_finite": "mean"}).reset_index()
 
 
-def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda") -> dict[str, float]:
+def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda") -> dict[str, Any]:
     """Train the decoder for PANNs and write the results into out_dir.
 
     decoder.pt has the weights of the epoch with the smallest validation loss, as in the recipe. metrics.json has the
-    values of this epoch.
+    values of this epoch, and the values with float32 for all validation clips without noise and with noise.
     """
     from inaudible.cnn14 import HOP, WINDOW
     from inaudible.models import PANNsClassifier
@@ -282,8 +288,13 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
     size, weights = tcfg["batch_size"], tcfg["loss_weights"]
     classifier = PANNsClassifier(device, size)
     clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
-    parts, noise, valid_waves = load_data(cfg, classifier.sample_rate, cache_dir)
+    parts, noise, valid_mix = load_data(cfg, classifier.sample_rate, cache_dir)
     data_seed = cfg["data"].get("seed", cfg["seed"])
+    noise_share = cfg["data"].get("noise_share", 1.0)
+    # The validation has the same share of noise as the training, and the same clips have noise in each epoch.
+    valid_waves = keep_clean(
+        torch.from_numpy(parts["valid"]), torch.from_numpy(valid_mix), noise_share, np.random.default_rng(data_seed)
+    ).numpy()
     rng = np.random.default_rng(cfg["seed"])
     torch.manual_seed(cfg["seed"])
     length = parts["train"].shape[1]
@@ -299,12 +310,9 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
         order = rng.permutation(len(parts["train"]))
         train_loss, bad_steps = 0.0, 0
         for step in range(n_steps):
-            batch = parts["train"][order[step * size : (step + 1) * size]]
-            waves = mix_noise(
-                torch.from_numpy(batch).to(device),
-                torch.from_numpy(random_noise(noise, len(batch), length, rng)).to(device),
-            )
-            loss = lmac.loss(lmac.outputs(waves), weights)
+            batch = torch.from_numpy(parts["train"][order[step * size : (step + 1) * size]]).to(device)
+            mixed = mix_noise(batch, torch.from_numpy(random_noise(noise, len(batch), length, rng)).to(device))
+            loss = lmac.loss(lmac.outputs(keep_clean(batch, mixed, noise_share, rng)), weights)
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(optimizer)
@@ -313,7 +321,13 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             bad_steps += not np.isfinite(loss.item())
         seconds = time.time() - t0
         row = {"epoch": epoch, "seconds": seconds, "train_loss": train_loss, "bad_steps": bad_steps}
-        row |= evaluate(lmac, valid_waves, size, weights, data_seed)
+        values = evaluate(lmac, valid_waves, size, weights, data_seed)
+        if not np.isfinite(values["loss"]):  # One output that is too large for float16 must not stop the training.
+            precision = lmac.amp, lmac.amp_decoder
+            lmac.amp = lmac.amp_decoder = False
+            values = evaluate(lmac, valid_waves, size, weights, data_seed)
+            lmac.amp, lmac.amp_decoder = precision
+        row |= values
         history.append(row)
         if row["loss"] == min(h["loss"] for h in history[1:]):
             best = row
@@ -322,7 +336,7 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
             schedule.step(row["loss"])
         print(cfg["codename"], {k: round(v, 4) for k, v in row.items()}, flush=True)
         pd.DataFrame(history).to_csv(out_dir / "history.csv", index=False)
-        if not np.isfinite(row["loss"]):
+        if not np.isfinite(row["loss"]) or bad_steps == n_steps:
             print(cfg["codename"], "stops: the loss is not finite", flush=True)
             break
 
@@ -336,12 +350,14 @@ def train_decoder(cfg: dict, out_dir: Path, cache_dir: Path, device: str = "cuda
     )
     for i in chosen:
         name = Path(clips[clips["split"] == "valid"]["filename"].iloc[i]).stem
-        for kind, x in [("clip", parts["valid"][i]), ("mix", valid_waves[i])]:
+        for kind, x in [("clip", parts["valid"][i]), ("mix", valid_mix[i])]:
             y = lmac.explain(torch.from_numpy(x[None]).to(device))[0].cpu().numpy()
             sf.write(listening / f"{name}_{kind}.wav", x, classifier.sample_rate, subtype="FLOAT")
             sf.write(listening / f"{name}_{kind}_explanation.wav", y, classifier.sample_rate, subtype="FLOAT")
     metrics = {
         **{k: float(v) for k, v in best.items()},
+        "clean": evaluate(lmac, parts["valid"], size, weights, data_seed),
+        "mix": evaluate(lmac, valid_mix, size, weights, data_seed),
         "seconds_per_epoch": float(np.median([h["seconds"] for h in history[1:]])),
         "steps_per_epoch": n_steps,
         "max_memory_gb": torch.cuda.max_memory_allocated(device) / 1e9 if device.startswith("cuda") else 0.0,
