@@ -1,0 +1,24 @@
+experiment: t3-birds
+seed: 0
+data:
+  source: hsn
+  clip_list: data/clips/hsn_t3.csv
+masking:
+  n_fft: 512
+  model: lin_abdulla
+  playback_db: 92.0
+  rule: band
+audibility:
+  visqol: true
+model:
+  name: birdset_ast
+  batch_size: 16
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: birdset_ast-hsn-v3-lin_abdulla-92-band
+job: birdset_ast-hsn-v3
+variant:
+  masking.model: lin_abdulla
+  masking.playback_db: 92.0
+  masking.rule: band
