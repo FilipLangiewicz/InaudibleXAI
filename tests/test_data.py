@@ -1,4 +1,5 @@
 import io
+import tarfile
 import zipfile
 
 import numpy as np
@@ -60,3 +61,35 @@ def test_the_clip_lists_of_t3():
     more = pd.read_csv(PROJECT_DIR / "data/clips/hsn_t3_800.csv")
     assert len(more) == 800 and more["filename"].is_unique
     assert set(birds["filename"]) < set(more["filename"])
+
+
+def test_librispeech_list_and_download(tmp_path, monkeypatch):
+    archive = tmp_path / "test.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+
+        def add(name: str, content: bytes) -> None:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+
+        for speaker, n_clips in [(11, 6), (22, 2), (33, 6)]:
+            folder = f"LibriSpeech/test-clean/{speaker}/7"
+            names = [f"{speaker}-7-{i:04d}" for i in range(n_clips)]
+            add(f"{folder}/{speaker}-7.trans.txt", "".join(f"{n} TEXT OF {n}\n" for n in names).encode())
+            for i, name in enumerate(names):
+                audio = io.BytesIO()
+                # The first clip of speaker 11 is longer than the window of Whisper.
+                sf.write(audio, np.zeros(31 * 8000 if name == "11-7-0000" else 800 + i), 8000, format="FLAC")
+                add(f"{folder}/{name}.flac", audio.getvalue())
+    clips = data.make_librispeech_list(archive, 7, 3, seed=0)
+    assert clips["speaker"].value_counts().sort_index().tolist() in ([3, 2, 2], [2, 2, 3])
+    assert "11-7-0000.flac" not in set(clips["filename"])
+    assert (clips["text"] == "TEXT OF " + clips["filename"].str.removesuffix(".flac")).all()
+    assert clips[clips["listen"] == 1]["speaker"].tolist() == [11, 22, 33]
+    assert set(clips["filename"]) <= set(data.make_librispeech_list(archive, 10, 0, seed=0)["filename"])
+
+    monkeypatch.setattr(data, "fetch", lambda *_: archive)
+    names = clips["filename"].tolist()[::-1]
+    paths = data.download_librispeech(names, tmp_path / "clips")
+    assert [p.name for p in paths] == names
+    assert all(p.exists() for p in paths)

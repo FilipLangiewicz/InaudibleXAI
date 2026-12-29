@@ -4,7 +4,9 @@
 """
 
 import hashlib
+import io
 import os
+import tarfile
 import time
 import urllib.error
 import urllib.parse
@@ -30,6 +32,11 @@ HSN_URL = "https://zenodo.org/records/7525805/files"
 HSN_ANNOTATIONS = (f"{HSN_URL}/annotations.csv?download=1", "md5:0f300f5536784cc34f51f9f42e80756e")
 HSN_AUDIO = (f"{HSN_URL}/soundscape_data.zip?download=1", "md5:b7796e5e28d1f6b1a8bb16f0ba294c9d")
 BIRD_CLIP_S = 5  # The segments of BirdSet, and the length of an ESC-50 clip.
+
+# LibriSpeech test-clean (Panayotov et al., 2015): 40 speakers, 16 kHz FLAC, CC BY 4.0. No model has trained on it.
+# The corpus comes from MP3 files of LibriVox. Thus a lossy codec already changed each clip.
+LIBRISPEECH = ("https://www.openslr.org/resources/12/test-clean.tar.gz", "md5:32fa31d27d2e1cad72775fee3f4849a9")
+WHISPER_WINDOW_S = 30  # Whisper cuts a longer clip.
 
 CACHE_DIR = Path.home() / ".cache" / "inaudible"
 
@@ -77,6 +84,34 @@ def make_bird_list(annotations_csv: str | Path, n_clips: int, n_listen: int, see
     return clips[["filename", "recording", "start_s", "category", "listen"]]
 
 
+def make_librispeech_list(archive: Path, n_clips: int, n_listen: int, seed: int) -> pd.DataFrame:
+    """Select clips of all speakers, with the same number of clips for each speaker if possible."""
+    durations, texts = {}, {}
+    with tarfile.open(archive) as tar:
+        for member in tar:
+            name = Path(member.name).name
+            if name.endswith(".flac"):
+                durations[name] = sf.info(io.BytesIO(tar.extractfile(member).read())).duration  # type: ignore[union-attr]
+            elif name.endswith(".trans.txt"):
+                for line in tar.extractfile(member).read().decode().splitlines():  # type: ignore[union-attr]
+                    utterance, text = line.split(" ", 1)
+                    texts[f"{utterance}.flac"] = text
+    clips = pd.DataFrame({"filename": sorted(durations)})
+    clips["speaker"] = clips["filename"].str.split("-").str[0].astype(int)
+    clips["duration_s"] = clips["filename"].map(durations)
+    clips["text"] = clips["filename"].map(texts)
+    clips = clips[clips["duration_s"] <= WHISPER_WINDOW_S]
+
+    rng = np.random.default_rng(seed)
+    clips = clips.iloc[rng.permutation(len(clips))]
+    # First one clip of each speaker, then the second clip of each speaker. Thus a longer list includes a shorter one.
+    clips = clips.iloc[np.argsort(clips.groupby("speaker").cumcount(), kind="stable")]
+    listen = clips["filename"].head(n_listen)
+    clips = clips.head(n_clips).sort_values("filename", ignore_index=True)
+    clips["listen"] = clips["filename"].isin(listen).astype(int)
+    return clips
+
+
 def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
     """Download the clips into dest. A clip that exists already is not downloaded again."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -110,7 +145,20 @@ def download_hsn(filenames: list[str], dest: Path) -> list[Path]:
     return [dest / name for name in filenames]
 
 
-DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn}
+def download_librispeech(filenames: list[str], dest: Path) -> list[Path]:
+    """Copy the clips of make_librispeech_list() from the archive into dest."""
+    dest.mkdir(parents=True, exist_ok=True)
+    missing = {name for name in filenames if not (dest / name).exists()}
+    if missing:
+        with tarfile.open(fetch(*LIBRISPEECH)) as tar:
+            for member in tar:
+                name = Path(member.name).name
+                if name in missing:
+                    (dest / name).write_bytes(tar.extractfile(member).read())  # type: ignore[union-attr]
+    return [dest / name for name in filenames]
+
+
+DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn, "librispeech": download_librispeech}
 
 
 def _download(url: str, path: Path, attempts: int = 5) -> None:
@@ -165,3 +213,8 @@ if __name__ == "__main__":
     # The same selection with more clips, for a result that is not clear on 300 clips. It includes the 300 clips.
     birds = make_bird_list(fetch(*HSN_ANNOTATIONS), 800, 0, seed=0)
     birds.to_csv(lists / "hsn_t3_800.csv", index=False, lineterminator="\n")
+    speech = make_librispeech_list(fetch(*LIBRISPEECH), 300, 10, seed=0)
+    speech.to_csv(lists / "librispeech_t3.csv", index=False, lineterminator="\n")
+    # The same selection with more clips, for a result that is not clear on 300 clips. It includes the 300 clips.
+    speech = make_librispeech_list(fetch(*LIBRISPEECH), 800, 0, seed=0)
+    speech.to_csv(lists / "librispeech_t3_800.csv", index=False, lineterminator="\n")

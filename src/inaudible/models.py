@@ -49,6 +49,10 @@ BIRDNET_LABELS = (f"{BIRDNET_URL}_Labels.csv?download=1", "md5:bb25847af8a581e13
 BIRDSET_AST = ("DBD-research-group/AST-BirdSet-XCL", "0424378a3439af32af24f9a208f015b9e3f3bcb5")
 BIRDSET_WAV2VEC2 = ("DBD-research-group/Wav2Vec2-Base-BirdSet-XCL", "0fe3f770e04e9b54282d48347571dc69934c32ec")
 
+WHISPER = ("openai/whisper-small", "973afd24965f72e36ca33b3055d56a652f456b4d")
+WAV2VEC2 = ("facebook/wav2vec2-base-960h", "22aad52d435eb6dbaf354bdad9b0da84ce7d6156")
+CONFORMER = ("speechbrain/asr-conformer-transformerlm-librispeech", "eb981701f2831dae595e6d55ab02ed6080cd38d2")
+
 
 class AudioModel(Protocol):
     """A model that takes mono waveforms at its sample rate."""
@@ -296,6 +300,90 @@ class BirdNETClassifier(TorchClassifier):
         return logits
 
 
+class TorchRecognizer:
+    """The common part of the speech recognizers (16 kHz).
+
+    The model gets one clip at a time. Thus there is no padding, and a text does not depend on the other clips.
+    """
+
+    output = "transcripts"
+    sample_rate = 16000
+    name: str
+
+    def __init__(self, device: str) -> None:
+        import torch
+        from transformers import WhisperTokenizer
+
+        self.torch = torch
+        self.device = device
+        # The normalizer of Radford et al. (2023), appendix C. It makes the texts of the three models comparable:
+        # for example, Whisper writes "Mr." and "25", but LibriSpeech has "MISTER" and "TWENTY FIVE".
+        self.normalizer = WhisperTokenizer.from_pretrained(WHISPER[0], revision=WHISPER[1])
+
+    def normalize(self, text: str) -> str:
+        return self.normalizer.normalize(text)
+
+    def transcribe(self, waveform: Any) -> str:
+        """The text of one waveform, a float32 tensor on the CPU."""
+        raise NotImplementedError
+
+    def transcripts(self, waveforms: list[np.ndarray]) -> list[str]:
+        with self.torch.inference_mode():
+            return [self.transcribe(self.torch.from_numpy(w.astype(np.float32))) for w in waveforms]
+
+
+class WhisperRecognizer(TorchRecognizer):
+    """Whisper small with greedy search."""
+
+    def __init__(self, device: str = "cuda") -> None:
+        from transformers import WhisperFeatureExtractor, WhisperForConditionalGeneration
+
+        super().__init__(device)
+        self.name, revision = WHISPER
+        self.extractor = WhisperFeatureExtractor.from_pretrained(self.name, revision=revision)
+        self.model = WhisperForConditionalGeneration.from_pretrained(self.name, revision=revision).to(device).eval()
+
+    def transcribe(self, waveform: Any) -> str:
+        inputs = self.extractor(waveform.numpy(), sampling_rate=self.sample_rate, return_tensors="pt").to(self.device)
+        tokens = self.model.generate(inputs["input_features"], language="en", task="transcribe", num_beams=1)
+        return self.normalizer.decode(tokens[0], skip_special_tokens=True)
+
+
+class Wav2Vec2Recognizer(TorchRecognizer):
+    """wav2vec 2.0 base with a CTC head and greedy search."""
+
+    def __init__(self, device: str = "cuda") -> None:
+        from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
+
+        super().__init__(device)
+        self.name, revision = WAV2VEC2
+        self.processor = Wav2Vec2Processor.from_pretrained(self.name, revision=revision)
+        self.model = Wav2Vec2ForCTC.from_pretrained(self.name, revision=revision).to(device).eval()
+
+    def transcribe(self, waveform: Any) -> str:
+        inputs = self.processor(waveform.numpy(), sampling_rate=self.sample_rate, return_tensors="pt")
+        logits = self.model(inputs["input_values"].to(self.device)).logits
+        return self.processor.decode(logits[0].argmax(dim=-1))
+
+
+class ConformerRecognizer(TorchRecognizer):
+    """The Conformer of SpeechBrain with its Transformer language model and the beam search of the authors."""
+
+    def __init__(self, device: str = "cuda") -> None:
+        from huggingface_hub import snapshot_download
+        from speechbrain.inference.ASR import EncoderDecoderASR
+
+        super().__init__(device)
+        self.name, revision = CONFORMER
+        folder = snapshot_download(self.name, revision=revision)
+        self.model = EncoderDecoderASR.from_hparams(folder, savedir=folder, run_opts={"device": device})
+
+    def transcribe(self, waveform: Any) -> str:
+        texts, _ = self.model.transcribe_batch(waveform[None].to(self.device), self.torch.ones(1))
+        return texts[0]
+
+
+RECOGNIZERS = {"whisper": WhisperRecognizer, "wav2vec2": Wav2Vec2Recognizer, "conformer": ConformerRecognizer}
 ADAPTERS = {
     "panns": PANNsClassifier,
     "beats": BEATsClassifier,
@@ -311,4 +399,6 @@ def build_model(cfg: dict, device: str) -> AudioModel:
         return ASTClassifier(cfg["checkpoint"], device, batch_size)
     if cfg["name"] in ADAPTERS:
         return ADAPTERS[cfg["name"]](device, batch_size)
+    if cfg["name"] in RECOGNIZERS:
+        return RECOGNIZERS[cfg["name"]](device)
     raise ValueError(f"unknown model {cfg['name']}")

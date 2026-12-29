@@ -31,7 +31,8 @@ fetch FOLDER:
     #!/usr/bin/env bash
     set -euo pipefail
     job="$(echo "{{FOLDER}}" | cut -d_ -f3-)"
-    bash jobs/kaggle.sh kernels output "rozaliachojnacka/inaudiblexai-$job" -p "jobs/runs/{{FOLDER}}/output" --file-pattern '(json|csv|yaml|wav|npz)$'
+    kernel="$(sed -n 's/.*"id": "\(.*\)".*/\1/p' "jobs/runs/{{FOLDER}}/kernel-metadata.json")"
+    bash jobs/kaggle.sh kernels output "$kernel" -p "jobs/runs/{{FOLDER}}/output" --file-pattern '(json|csv|yaml|wav|npz)$'
     for d in jobs/runs/{{FOLDER}}/output/*/; do poetry run python -c "from pathlib import Path; from inaudible.experiment import log_to_mlflow; print(log_to_mlflow(Path('$d')))"; done
 
 # Make the ABX listening test in abx/ (then open abx/index.html), for example: just abx --source hsn --clips data/clips/hsn_t3.csv
