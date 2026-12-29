@@ -9,7 +9,7 @@ data:
 masking:
   n_fft: 512
 audibility:
-  visqol: true
+  visqol: false
 model:
   name: conformer
 metrics:

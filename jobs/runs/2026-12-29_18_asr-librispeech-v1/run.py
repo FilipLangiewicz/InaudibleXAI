@@ -1,8 +1,8 @@
 """T3 (issue #15), with the 4 variants of jobs/grid.yaml and the deletion rule "band".
-ASR: Whisper, wav2vec 2.0 and the Conformer of SpeechBrain on 300 LibriSpeech clips.
+ASR: Whisper and wav2vec 2.0 on 300 LibriSpeech clips, on the CPU. The Conformer needs a GPU, so it has its own job.
 
 The deletion and ViSQOL use the CPU and take most of the time. Thus the job starts one process for each variant,
-and the three models of a process share the processed clips.
+and the two models of a process share the processed clips.
 """
 
 import subprocess
@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = "https://github.com/FilipLangiewicz/InaudibleXAI.git"
 BRANCH = "t3-asr"
 CLONE = "/tmp/repo"  # Not in the output folder, so the clone is not an output.
-CODENAMES = ["whisper-librispeech-v1", "wav2vec2-librispeech-v1", "conformer-librispeech-v1"]
+CODENAMES = ["whisper-librispeech-v1", "wav2vec2-librispeech-v1"]
 AUDIO = Path("/kaggle/temp/clips")
 N_VARIANTS = 4
 
@@ -20,10 +20,9 @@ N_VARIANTS = 4
 def run(worker: int, n_clips: int | None, out: str) -> None:
     import torch
 
-    # More processes than cores: one thread for each process prevents oversubscription.
+    # One process for each core: one thread for each process prevents oversubscription.
     torch.set_num_threads(1)
-    device = f"cuda:{worker % 2}"
-    torch.cuda.set_device(device)
+    device = "cpu"
     sys.path.insert(0, f"{CLONE}/src")
     from inaudible.experiment import load_variants, process_clips, run_experiment
 
@@ -42,13 +41,11 @@ def run(worker: int, n_clips: int | None, out: str) -> None:
 if __name__ == "__main__":
     import torch
 
-    assert torch.cuda.device_count() == 2, "this job needs 2 GPUs (T4 x2)"
     subprocess.run(["git", "clone", "--depth", "1", "--branch", BRANCH, REPO, CLONE], check=True)
     head = subprocess.run(["git", "-C", CLONE, "rev-parse", "HEAD"], capture_output=True, text=True)
     print("commit", head.stdout.strip(), flush=True)
     # Editable install: the package finds the clip lists and the configs in the clone.
-    # Kaggle does not have SpeechBrain. The version comes from poetry.lock.
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", CLONE, "speechbrain==1.1.2"], check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", CLONE], check=True)
     sys.path.insert(0, f"{CLONE}/src")
     import pandas as pd
 
