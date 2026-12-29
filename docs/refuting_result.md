@@ -89,7 +89,19 @@ All controls come from the project card:
 
 Each value has a 95 % bootstrap interval over the clips. We call a difference a difference only when the intervals show it (card, "Toolbox").
 
-The main measure is the Jensen-Shannon divergence between the outputs (see `src/inaudible/metrics.py`).
+The main measure depends on the output of the model (see `src/inaudible/metrics.py`):
+
+| Output | Tasks | Main measure of the change | Error against the truth |
+|---|---|---|---|
+| Logits | sound tagging, birds | Jensen-Shannon divergence | top-1 error |
+| Text | ASR | `wer_to_original`: the word error rate, with the text for the original clip as the reference | WER |
+| Score | deepfake detection | `score_change`: the absolute difference of the scores | EER |
+| Embedding | speaker verification | `score_change` of the cosine score of the trial. The other recording of the trial does not change, also in `between_clips`. | EER |
+
+- We added the last three rows on 2026-12-29, before the first result of a model with these outputs. The margin and the steps of the decision do not change.
+- `wer_to_original` can be more than 1 for two different clips, because the texts have different lengths. This makes the ratio smaller. Thus `summary.csv` also has `word_distance`, which divides the errors by the longer text and stays in [0, 1]. If the two measures give different verdicts, we report the two verdicts.
+- Each clip is one time in the list. In speaker verification, each clip has one trial. Thus the bootstrap over the clips stays correct.
+- The error against the truth does not decide H1. H3 uses its increase.
 
 ## How we decide for one model and one task
 

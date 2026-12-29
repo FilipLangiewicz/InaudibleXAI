@@ -1,4 +1,11 @@
-"""Adapters for the audio models. A new model needs one short class with the interface AudioClassifier."""
+"""Adapters for the audio models. A new model needs one short class with one of the interfaces.
+
+The attribute "output" tells what the model returns. It is also the name of the method that returns it:
+- "logits": AudioClassifier (sound tagging, birds)
+- "transcripts": SpeechRecognizer
+- "scores": ScoreModel (deepfake detection)
+- "embeddings": SpeakerEncoder (speaker verification)
+"""
 
 import itertools
 import sys
@@ -43,14 +50,40 @@ BIRDSET_AST = ("DBD-research-group/AST-BirdSet-XCL", "0424378a3439af32af24f9a208
 BIRDSET_WAV2VEC2 = ("DBD-research-group/Wav2Vec2-Base-BirdSet-XCL", "0fe3f770e04e9b54282d48347571dc69934c32ec")
 
 
-class AudioClassifier(Protocol):
-    """A model that takes mono waveforms at its sample rate and returns one logit vector per clip."""
+class AudioModel(Protocol):
+    """A model that takes mono waveforms at its sample rate."""
 
     name: str
     sample_rate: int
+    output: str
+
+
+class AudioClassifier(AudioModel, Protocol):
+    """Returns one logit vector for each clip."""
+
     labels: list[str]
 
     def logits(self, waveforms: list[np.ndarray]) -> np.ndarray: ...
+
+
+class SpeechRecognizer(AudioModel, Protocol):
+    """Returns one text for each clip. The measures compare the texts after normalize()."""
+
+    def transcripts(self, waveforms: list[np.ndarray]) -> list[str]: ...
+
+    def normalize(self, text: str) -> str: ...
+
+
+class ScoreModel(AudioModel, Protocol):
+    """Returns one score for each clip. A larger score is more evidence for the class 1 of the truth column."""
+
+    def scores(self, waveforms: list[np.ndarray]) -> np.ndarray: ...
+
+
+class SpeakerEncoder(AudioModel, Protocol):
+    """Returns one embedding for each clip. The score of a trial is the cosine similarity of its two embeddings."""
+
+    def embeddings(self, waveforms: list[np.ndarray]) -> np.ndarray: ...
 
 
 def equal_length_batches(waveforms: list[np.ndarray], size: int) -> Iterator[np.ndarray]:
@@ -68,6 +101,7 @@ class TorchClassifier:
     logits. The attribution methods explain forward() with respect to the features.
     """
 
+    output = "logits"
     name: str
     sample_rate: int
     labels: list[str]
@@ -271,7 +305,7 @@ ADAPTERS = {
 }
 
 
-def build_model(cfg: dict, device: str) -> AudioClassifier:
+def build_model(cfg: dict, device: str) -> AudioModel:
     batch_size = cfg.get("batch_size", 16)
     if cfg["name"] == "ast":
         return ASTClassifier(cfg["checkpoint"], device, batch_size)
