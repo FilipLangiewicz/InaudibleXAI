@@ -7,6 +7,7 @@ from test_pipeline import BandEnergyModel, base_config
 
 from inaudible import __version__, experiment
 from inaudible.cli import main
+from inaudible.deletion import Deletion
 
 
 @pytest.fixture
@@ -42,6 +43,15 @@ def test_run_uses_a_config_and_clips_of_the_user(clip, monkeypatch):
     monkeypatch.chdir(folder)
     main(["run", "test.yaml", "--audio", ".", "--out", "results", "--device", "cpu"])
     assert (folder / "results" / "test-lin_abdulla" / "summary.csv").exists()
+
+
+def test_delete_keeps_samples_above_full_scale(clip, monkeypatch):
+    level = np.zeros((1, 1))
+    loud = Deletion(np.full(16000, 1.5), level == 0, level, level)
+    monkeypatch.setattr("inaudible.cli.delete_subthreshold", lambda *_: loud)
+    target = clip.with_name("loud.wav")
+    main(["delete", str(clip), str(target)])
+    assert sf.read(target)[0].max() == 1.5
 
 
 def test_run_with_a_missing_clip(tmp_path):

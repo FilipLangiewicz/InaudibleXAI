@@ -50,6 +50,9 @@ Do these steps:
 
 The results are in `results/my-test/`.
 
+- The path of the clip list is relative to the folder in which you run the command.
+- Some models read only the start of a long clip: AST reads 10 s, and Whisper reads 30 s. Cut longer clips first.
+
 ### The parts of a config
 
 | Key | Meaning |

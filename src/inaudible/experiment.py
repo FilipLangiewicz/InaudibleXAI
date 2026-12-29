@@ -130,6 +130,9 @@ def load_variants(config: str) -> list[dict]:
 
 
 def _commit() -> str:
+    # An installed package is not in the repository, but its folder can be in a different repository of the user.
+    if not (PROJECT_DIR / ".git").exists():
+        return "unknown"
     out = subprocess.run(["git", "-C", str(PROJECT_DIR), "rev-parse", "HEAD"], capture_output=True, text=True)
     return out.stdout.strip() or "unknown"
 
@@ -241,7 +244,8 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
         if is_listen:
             ldir = out_dir / "listening"
             ldir.mkdir(parents=True, exist_ok=True)
-            stem = path.stem
+            # Clips in different folders can have the same name.
+            stem = Path(clips["filename"][i]).with_suffix("").as_posix().replace("/", "_")
             for name, w in [
                 ("original", x),
                 ("deleted", res.deleted),

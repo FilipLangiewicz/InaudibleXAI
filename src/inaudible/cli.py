@@ -26,7 +26,8 @@ def run(config: str, out: Path, audio: Path | None, device: str) -> None:
 def delete(source: Path, target: Path, model: str, playback_db: float, rule: str, n_fft: int) -> None:
     x, sample_rate = read_audio(source)
     result = delete_subthreshold(x, build_masking(model, sample_rate, n_fft, playback_db), rule)
-    sf.write(target, result.deleted, sample_rate)
+    # A 16-bit file adds noise, and it clips a sample above full scale. Only WAV has float samples in all programs.
+    sf.write(target, result.deleted, sample_rate, subtype="FLOAT" if target.suffix.lower() == ".wav" else None)
     print(f"bins deleted: {result.fraction_bins_deleted:.1%}, energy deleted: {result.fraction_energy_deleted:.2%}")
 
 
