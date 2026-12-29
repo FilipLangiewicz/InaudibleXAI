@@ -1,5 +1,5 @@
 {
-  "id": "combainsidm/inaudiblexai-adapters-librispeech-v1",
+  "id": "pandrzej/inaudiblexai-adapters-librispeech-v1",
   "title": "inaudiblexai-adapters-librispeech-v1",
   "code_file": "run.py",
   "language": "python",
