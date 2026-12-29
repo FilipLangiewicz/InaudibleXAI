@@ -1,0 +1,41 @@
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install tox
+      - run: tox run -e ${{ matrix.python }}
+
+  lint-docs-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install poetry && poetry install
+      - run: poetry run ruff format --check src tests && poetry run ruff check src tests && poetry run mypy
+      - run: poetry run mkdocs build --strict
+      - run: poetry build
+      # The wheel must operate without the repository.
+      - run: |
+          python -m venv /tmp/clean && /tmp/clean/bin/pip install dist/*.whl
+          cd /tmp && /tmp/clean/bin/python -c "import numpy as np, soundfile as sf; sf.write('a.wav', np.random.default_rng(0).normal(0, 0.05, 16000), 16000)"
+          /tmp/clean/bin/inaudible --version && /tmp/clean/bin/inaudible delete a.wav b.wav

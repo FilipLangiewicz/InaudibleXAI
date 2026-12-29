@@ -38,6 +38,7 @@ import soundfile as sf
 import yaml
 from scipy.signal import resample_poly
 
+from inaudible import __version__
 from inaudible.codec import encode_decode
 from inaudible.data import DOWNLOADS, read_audio
 from inaudible.deletion import (
@@ -72,9 +73,18 @@ def load_config(codename: str) -> dict:
     matches = sorted(RUNS_DIR.glob(f"*/{codename}.yaml"))
     if len(matches) != 1:
         raise FileNotFoundError(f"need exactly one config for {codename}, found {matches}")
-    cfg = yaml.safe_load(matches[0].read_text())
-    cfg["codename"] = codename
+    return read_config(matches[0])
+
+
+def read_config(path: Path) -> dict:
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg["codename"] = path.stem
     return cfg
+
+
+def _find(path: str) -> Path:
+    """A path of a config is relative to the current folder or to the project folder."""
+    return Path(path) if Path(path).exists() else PROJECT_DIR / path
 
 
 def _variant_name(value) -> str:
@@ -105,17 +115,17 @@ def expand_grid(cfg: dict, grid: dict[str, list]) -> list[dict]:
     return variants
 
 
-def load_variants(codename: str) -> list[dict]:
-    """Load a job config. If it has the key "grid", return one config for each variant.
+def load_variants(config: str) -> list[dict]:
+    """Load a job config from its codename or its path. If it has the key "grid", return one config for each variant.
 
     The grid is a file in the project (jobs/grid.yaml). A check outside the shared grid has its values in the config.
     """
-    cfg = load_config(codename)
+    cfg = read_config(Path(config)) if config.endswith((".yaml", ".yml")) else load_config(config)
     grid = cfg.pop("grid", None)
     if grid is None:
         return [cfg]
     if isinstance(grid, str):
-        grid = yaml.safe_load((PROJECT_DIR / grid).read_text())
+        grid = yaml.safe_load(_find(grid).read_text())
     return expand_grid(cfg, grid)
 
 
@@ -125,7 +135,7 @@ def _commit() -> str:
 
 
 def _versions() -> dict[str, str]:
-    versions = {"python": platform.python_version()}
+    versions = {"inaudible": __version__, "python": platform.python_version()}
     for name in ["numpy", "scipy", "visqol", "torch", "transformers", "speechbrain"]:
         try:
             versions[name] = __import__(name).__version__
@@ -174,7 +184,7 @@ class ProcessedAudio:
 def load_clips(cfg: dict, audio_dir: Path) -> tuple[pd.DataFrame, list[Path], list[tuple[np.ndarray, int]] | None]:
     """The clip list, the audio files and the enrollment audio of the trials."""
     # A text can be the word "null", so pandas must not change it to NaN.
-    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"], keep_default_na=False)
+    clips = pd.read_csv(_find(cfg["data"]["clip_list"]), keep_default_na=False)
     if clips["filename"].duplicated().any():
         raise ValueError("a clip is two times in the clip list, but the bootstrap needs independent clips")
     if cfg["data"].get("n_clips"):

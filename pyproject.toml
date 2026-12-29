@@ -18,6 +18,12 @@ dependencies = [
     "visqol-python (>=3.8)",
 ]
 
+[project.scripts]
+inaudible = "inaudible.cli:main"
+
+[project.urls]
+Repository = "https://github.com/FilipLangiewicz/InaudibleXAI"
+
 [build-system]
 requires = ["poetry-core>=2.0,<3.0"]
 build-backend = "poetry.core.masonry.api"
@@ -47,6 +53,9 @@ matplotlib = ">=3.8"
 mlflow = ">=2.14"
 pandas-stubs = ">=2.1"
 types-pyyaml = ">=6.0"
+tox = ">=4.21"
+mkdocs-material = ">=9.5"
+mkdocstrings = { version = ">=0.26", extras = ["python"] }
 
 [tool.ruff]
 line-length = 120
@@ -63,3 +72,12 @@ disallow_untyped_defs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The install is editable, because the tests read jobs/ and data/ of the repository. The workflow tests the wheel.
+[tool.tox]
+env_list = ["3.11", "3.12", "3.13"]
+
+[tool.tox.env_run_base]
+package = "editable"
+deps = ["pytest>=8.0", "mlflow>=2.14"]
+commands = [["pytest", "-q", { replace = "posargs", extend = true }]]

@@ -158,7 +158,16 @@ def download_librispeech(filenames: list[str], dest: Path) -> list[Path]:
     return [dest / name for name in filenames]
 
 
-DOWNLOADS = {"esc50": download_esc50, "hsn": download_hsn, "librispeech": download_librispeech}
+def local_files(filenames: list[str], dest: Path) -> list[Path]:
+    """The clips of the user. They must be in dest already."""
+    paths = [dest / name for name in filenames]
+    for path in paths:
+        if not path.exists():
+            raise FileNotFoundError(path)
+    return paths
+
+
+DOWNLOADS = {"local": local_files, "esc50": download_esc50, "hsn": download_hsn, "librispeech": download_librispeech}
 
 
 def _download(url: str, path: Path, attempts: int = 5) -> None:

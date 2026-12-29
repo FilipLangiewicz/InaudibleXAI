@@ -18,6 +18,18 @@ lint:
     poetry run ruff check src tests
     poetry run mypy
 
+# Run the tests on each Python version of tox
+tox *ARGS:
+    poetry run tox {{ARGS}}
+
+# Show the documentation in the browser
+docs:
+    poetry run mkdocs serve
+
+# Build the package into dist/
+build:
+    poetry build
+
 # Run the Kaggle CLI with the account of the project, for example: just kaggle kernels list --mine
 kaggle *ARGS:
     bash jobs/kaggle.sh {{ARGS}}
