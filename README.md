@@ -33,3 +33,7 @@ just build     # the package in dist/
 ## Team
 
 Joanna Kiesiak, Mikołaj Rowicki, Filip Langiewicz
+
+## Licence
+
+The code has the MIT licence (`LICENSE`). The models and the datasets have their own licences.
