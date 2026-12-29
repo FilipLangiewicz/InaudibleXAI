@@ -1,0 +1,19 @@
+# T5 (issue #23). docs/refuting_result.md gives the sources of the bit rates.
+experiment: t5-codecs
+seed: 0
+data:
+  source: librispeech
+  clip_list: data/clips/librispeech_t3.csv
+  truth: text
+masking:  # the reference for the noise of the codec
+  n_fft: 512
+  model: mpeg1
+  playback_db: 96.0
+codecs:  # kbit/s, for a mono clip
+  mp3: [128, 64, 32]
+  opus: [64, 32, 16]
+model:
+  name: whisper
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)
