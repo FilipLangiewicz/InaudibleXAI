@@ -29,6 +29,26 @@ A check outside the shared grid has its own values in the job config, for exampl
 
 The codename of a variant is `<codename>-<model>-<level>-<rule>`, for example `ast-esc50-v6-lin_abdulla-92-band`. The jobs before 2026-12-23 used the rule `bin`, and their codenames have no rule. The `config.yaml` of each variant has the key `variant` with its grid values. `just fetch` records each variant as one MLflow run, with the tags `job` and `variant`.
 
+## The codec jobs of T5
+
+A codec job uses the same `run_experiment()`. These lines of the config replace the grid. `docs/refuting_result.md` gives the sources of the bit rates.
+
+```yaml
+data:
+  truth: text  # the column with the truth, see the start of src/inaudible/experiment.py
+masking:  # the reference for the noise of the codec
+  n_fft: 512
+  model: mpeg1
+  playback_db: 96.0
+codecs:  # kbit/s, for a mono clip
+  mp3: [128, 64, 32]
+  opus: [64, 32, 16]
+```
+
+`process_codecs()` gives the clips to all models of a job, as `process_clips()` does for the deletion. The machine needs ffmpeg with libmp3lame and libopus. Kaggle has it.
+
+The truth of a sound tagging job must be a class name of the model. `esc50_t3.csv` has the names of ESC-50, so issue #22 needs a list with the AudioSet names.
+
 ## The commit of a job
 
 `environment.json` has the commit of each run. On 2026-12-22, we removed an agent session with the text of papers from the history of the branch `t3-tagging-birds`. Thus two commits have a new hash. The folders `src`, `data` and `jobs` of the old and the new commit are the same.
