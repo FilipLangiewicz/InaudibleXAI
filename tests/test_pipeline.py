@@ -15,6 +15,7 @@ class BandEnergyModel:
     """A small fixed classifier: a random projection of the log energy in frequency bands."""
 
     name = "band-energy"
+    output = "logits"
     sample_rate = 16000
 
     def __init__(self, n_classes: int = 8) -> None:
@@ -27,6 +28,48 @@ class BandEnergyModel:
             spec = np.abs(np.fft.rfft(w)) ** 2
             feats.append(np.log10(np.array([b.sum() for b in np.array_split(spec, 32)]) + 1e-12))
         return np.array(feats) @ self.weights
+
+
+def band_words(waveform: np.ndarray) -> list[str]:
+    spec = np.abs(np.fft.rfft(waveform, 16000)) ** 2
+    return [f"W{round(10 * np.log10(b.sum() + 1e-12))}" for b in np.array_split(spec[:4000], 8)]
+
+
+class DummyRecognizer:
+    """The words are the levels of 8 frequency bands."""
+
+    name = "dummy-asr"
+    sample_rate = 16000
+    output = "transcripts"
+
+    def transcripts(self, waveforms: list[np.ndarray]) -> list[str]:
+        return [" ".join(band_words(w)) for w in waveforms]
+
+    def normalize(self, text: str) -> str:
+        return text.lower()
+
+
+class DummyEncoder:
+    """The embedding is the spectrum in 64 bands."""
+
+    name = "dummy-speaker"
+    sample_rate = 16000
+    output = "embeddings"
+
+    def embeddings(self, waveforms: list[np.ndarray]) -> np.ndarray:
+        spectra = [np.abs(np.fft.rfft(w, 16000)) for w in waveforms]
+        return np.array([[b.sum() for b in np.array_split(s, 64)] for s in spectra])
+
+
+class DummyDetector:
+    """The score is the level of the clip."""
+
+    name = "dummy-detector"
+    sample_rate = 16000
+    output = "scores"
+
+    def scores(self, waveforms: list[np.ndarray]) -> np.ndarray:
+        return np.array([np.log10(np.mean(w**2)) for w in waveforms])
 
 
 def base_config() -> dict:
@@ -80,6 +123,75 @@ def test_pipeline_writes_all_results(tmp_path, audio_dir, masking, visqol):
     assert (("audio", "visqol_deletion") in summary.index) == visqol
     if visqol:
         assert summary.loc[("audio", "visqol_resynthesis"), "mean"] > 4.5
+
+
+def run_with_truth(tmp_path, audio_dir, model, columns: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    clip_list = tmp_path / "clips.csv"
+    pd.read_csv(clip_list).assign(**columns).to_csv(clip_list, index=False)
+    cfg = base_config()
+    cfg["data"] |= {"truth": "truth", "source": "esc50"}
+    cfg["masking"].update({"model": "lin_abdulla", "playback_db": 96.0})
+    experiment.run_experiment(cfg, tmp_path / "out", audio_dir, "cpu", model)
+    summary = pd.read_csv(tmp_path / "out" / "summary.csv").set_index(["condition", "measure"])
+    return summary, pd.read_csv(tmp_path / "out" / "clips.csv")
+
+
+def test_pipeline_with_a_speech_recognizer(tmp_path, audio_dir):
+    model = DummyRecognizer()
+    truth = model.transcripts([sf.read(p)[0][::3] for p in sorted(audio_dir.glob("*.wav"))])
+    summary, clips = run_with_truth(tmp_path, audio_dir, model, {"truth": truth})
+    assert summary.loc[("resynthesis", "wer_to_original"), "mean"] == 0
+    assert summary.loc[("resynthesis_vs_between", "wer_to_original"), "verdict"] == "within"
+    assert summary.loc[("between_clips", "wer_to_original"), "mean"] > 0
+    assert summary.loc[("resynthesis_minus_original", "wer"), "mean"] == 0
+    increase = summary.loc[("deletion", "wer"), "mean"] - summary.loc[("original", "wer"), "mean"]
+    assert summary.loc[("deletion_minus_original", "wer"), "mean"] == pytest.approx(increase)
+    # The table keeps the text of the model, not the normalized text.
+    assert clips["text_original"].str.startswith("W").all()
+
+
+def test_pipeline_with_a_speaker_encoder(tmp_path, audio_dir):
+    # Trial 0 and trial 1 have the same recording on the two sides.
+    columns = {"enroll": ["clip0.wav", "clip1.wav", "clip0.wav", "clip0.wav"], "truth": [1, 1, 0, 0]}
+    summary, clips = run_with_truth(tmp_path, audio_dir, DummyEncoder(), columns)
+    assert clips["score_original"][:2].tolist() == pytest.approx([1, 1])
+    assert (clips["score_deletion"][:2] < 1).all()
+    assert summary.loc[("original", "eer"), "mean"] == 0
+    assert summary.loc[("resynthesis_vs_between", "score_change"), "verdict"] == "within"
+    assert summary.loc[("resynthesis_vs_between", "cosine_distance"), "verdict"] == "within"
+    saved = np.load(tmp_path / "out" / "embeddings.npz")
+    # The control replaces the clip of the trial, but not its enrollment recording (clip0 in the last trial).
+    swapped = experiment.cosine_similarity(saved["original"][:1], saved["original"][saved["partner"]][3:])
+    assert clips["score_change_between_clips"][3] == pytest.approx(abs(swapped[0] - clips["score_original"][3]))
+
+
+def test_pipeline_with_a_detector(tmp_path, audio_dir):
+    summary, _ = run_with_truth(tmp_path, audio_dir, DummyDetector(), {"truth": [1, 0, 1, 0]})
+    assert ("deletion_minus_original", "eer") in summary.index
+    assert summary.loc[("resynthesis", "score_change"), "mean"] == pytest.approx(0, abs=1e-9)
+
+
+def test_a_clip_can_be_only_one_time_in_the_list(tmp_path, audio_dir):
+    with pytest.raises(ValueError, match="two times"):
+        run_with_truth(tmp_path, audio_dir, DummyDetector(), {"filename": "clip0.wav", "truth": [1, 0, 1, 0]})
+
+
+@pytest.mark.parametrize(
+    ("output", "truth"), [("logits", ["a", "x"]), ("transcripts", ["a", ""]), ("scores", ["bonafide", "spoof"])]
+)
+def test_check_truth_rejects_an_incorrect_column(output, truth):
+    with pytest.raises(ValueError):
+        experiment.check_truth(output, pd.Series(truth), ["a", "b"])
+
+
+def test_error_of_a_classifier_uses_only_the_classes_of_the_list():
+    logits = np.array([[9.0, 2.0, 1.0], [9.0, 1.0, 2.0]])
+    error = experiment.error_statistic("logits", logits, pd.Series(["b", "b"]), ["a", "b", "c"])
+    assert error(np.arange(2)) == 0
+    error = experiment.error_statistic("logits", logits, pd.Series(["b", "c"]), ["a", "b", "c"])
+    assert error(np.arange(2)) == 0
+    error = experiment.error_statistic("logits", logits, pd.Series(["c", "b"]), ["a", "b", "c"])
+    assert error(np.arange(2)) == 1
 
 
 GRID = {"masking.model": ["mpeg1", "lin_abdulla"], "masking.playback_db": [96.0, 92.0]}

@@ -8,6 +8,13 @@ Conditions, each compared with the output for the original clip:
 
 The rows "<condition>_vs_between" of summary.csv give the change as a ratio of the between-clip change,
 with the verdict of the refuting rule (docs/refuting_result.md).
+
+If the config has data.truth, the summary also has the error of the model against the truth: the top-1 error, the WER
+or the EER. The rows "<condition>_minus_original" give the increase of this error. data.truth is a column of the clip
+list: the class of the clip, its text, or 1 and 0 (target and non-target speaker, or bona fide and fake).
+
+In speaker verification, each clip of the list is one trial. The column "enroll" of the list has the other recording
+of the trial. It stays unchanged in all conditions, also in the between-clip control.
 """
 
 import copy
@@ -16,9 +23,11 @@ import json
 import platform
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import gcd
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -29,8 +38,19 @@ from scipy.signal import resample_poly
 from inaudible.data import DOWNLOADS, read_audio
 from inaudible.deletion import delete_random, delete_subthreshold, noise_to_mask, resynthesize, visqol_mos
 from inaudible.masking import build_masking
-from inaudible.metrics import between_clip_pairs, bootstrap_ci, bootstrap_ratio_ci, output_change, within_control
-from inaudible.models import AudioClassifier, build_model
+from inaudible.metrics import (
+    CHANGES,
+    between_clip_pairs,
+    bootstrap_ci,
+    bootstrap_ratio_ci,
+    bootstrap_statistic_ci,
+    cosine_similarity,
+    equal_error_rate,
+    score_change,
+    within_control,
+    word_errors,
+)
+from inaudible.models import AudioModel, build_model
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 RUNS_DIR = PROJECT_DIR / "jobs" / "runs"
@@ -137,14 +157,22 @@ class ProcessedAudio:
     sample_rates: list[int]
     stats: pd.DataFrame
     seconds: float
+    enroll: list[tuple[np.ndarray, int]] | None = None  # The other recording of each trial and its sample rate.
 
 
 def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
     """Apply all conditions to each clip, and write the files of the listening test into out_dir."""
-    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"])
+    # A text can be the word "null", so pandas must not change it to NaN.
+    clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"], keep_default_na=False)
+    if clips["filename"].duplicated().any():
+        raise ValueError("a clip is two times in the clip list, but the bootstrap needs independent clips")
     if cfg["data"].get("n_clips"):
         clips = clips.iloc[: cfg["data"]["n_clips"]].reset_index(drop=True)
-    paths = DOWNLOADS[cfg["data"].get("source", "esc50")](clips["filename"].tolist(), audio_dir)
+    download = DOWNLOADS[cfg["data"].get("source", "esc50")]
+    paths = download(clips["filename"].tolist(), audio_dir)
+    enroll = None
+    if "enroll" in clips:
+        enroll = [read_audio(p) for p in download(clips["enroll"].tolist(), audio_dir)]
     mcfg = cfg["masking"]
     use_visqol = cfg.get("audibility", {}).get("visqol", False)
     rng = np.random.default_rng(cfg["seed"])
@@ -195,7 +223,36 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
             ]:
                 sf.write(ldir / f"{stem}_{name}.wav", w, sr, subtype="FLOAT")
     settings = {k: copy.deepcopy(cfg.get(k)) for k in AUDIO_SECTIONS}
-    return ProcessedAudio(settings, clips, waves, sample_rates, pd.DataFrame(rows), time.time() - t0)
+    return ProcessedAudio(settings, clips, waves, sample_rates, pd.DataFrame(rows), time.time() - t0, enroll)
+
+
+def check_truth(output: str, truth: pd.Series, labels: list[str]) -> None:
+    """Find an incorrect truth column before the inference, not after it."""
+    if output == "logits" and not set(truth) <= set(labels):
+        raise ValueError(f"the model does not have the classes {sorted(set(truth) - set(labels))}")
+    if output == "transcripts" and not truth.astype(str).str.strip().all():
+        raise ValueError("a clip has no reference text")
+    if output in ("scores", "embeddings") and not set(truth) <= {0, 1}:
+        raise ValueError("the truth of a score must be 1 or 0")
+
+
+def error_statistic(output: str, values: Any, truth: pd.Series, labels: list[str]) -> Callable[[np.ndarray], float]:
+    """The error rate of a model on a set of clips, as a function of the clip indices."""
+    if output == "logits":
+        # The model selects one of the classes of the clip list.
+        classes = sorted(set(truth))
+        top1 = np.array(classes)[values[:, [labels.index(c) for c in classes]].argmax(axis=1)]
+        wrong = top1 != truth.to_numpy()
+        return lambda idx: float(wrong[idx].mean())
+    if output == "transcripts":
+        # The WER of a set is the sum of the errors divided by the sum of the words, not the mean over the clips.
+        errors, words = word_errors(truth.tolist(), values)
+        return lambda idx: float(errors[idx].sum() / words[idx].sum())
+    is_target = truth.to_numpy() == 1
+    return lambda idx: equal_error_rate(values[idx], is_target[idx])
+
+
+ERROR_NAMES = {"logits": "top1_error", "transcripts": "wer", "scores": "eer", "embeddings": "eer"}
 
 
 def run_experiment(
@@ -203,7 +260,7 @@ def run_experiment(
     out_dir: Path,
     audio_dir: Path,
     device: str = "cuda",
-    model: AudioClassifier | None = None,
+    model: AudioModel | None = None,
     audio: ProcessedAudio | None = None,
 ) -> dict:
     """Run the full pipeline and write the results into out_dir. Returns the summary metrics.
@@ -224,20 +281,58 @@ def run_experiment(
     t_model_load = time.time() - t0
 
     t0 = time.time()
-    logits = {
-        c: model.logits([_resample(w, sr, model.sample_rate) for w, sr in zip(waves, audio.sample_rates, strict=True)])
-        for c, waves in audio.waves.items()
-    }
+    kind = model.output
+    predict = getattr(model, kind)
+    labels = getattr(model, "labels", [])
+    if "truth" in cfg["data"]:
+        check_truth(kind, clips[cfg["data"]["truth"]], labels)
+
+    def run_model(waves: list[np.ndarray], sample_rates: list[int]) -> np.ndarray:
+        values = predict([_resample(w, sr, model.sample_rate) for w, sr in zip(waves, sample_rates, strict=True)])
+        if kind == "transcripts":
+            return np.array(values, dtype=object)
+        if not np.isfinite(values).all():
+            raise ValueError(f"the {kind} of {model.name} are not finite")
+        return values
+
+    outputs = {c: run_model(waves, audio.sample_rates) for c, waves in audio.waves.items()}
+    texts, scores = {}, {}
+    if kind == "transcripts":
+        texts = outputs
+        outputs = {c: np.array([model.normalize(t) for t in v], dtype=object) for c, v in texts.items()}
+    elif kind == "scores":
+        scores = outputs
+    elif kind == "embeddings":
+        if audio.enroll is None:
+            raise ValueError("speaker verification needs the column enroll in the clip list")
+        enroll = run_model(*map(list, zip(*audio.enroll, strict=True)))
+        scores = {c: cosine_similarity(enroll, v) for c, v in outputs.items()}
     t_inference = time.time() - t0
 
+    conditions = [c for c in audio.waves if c != "original"]
     rng = np.random.default_rng(cfg["seed"] + 1)
     partner = between_clip_pairs(len(clips), rng)
-    changes = {c: output_change(logits["original"], logits[c]) for c in CONDITIONS}
-    changes["between_clips"] = output_change(logits["original"], logits["original"][partner])
 
-    table = clips.merge(audio_stats, on="filename")
-    table["top1_original"] = [model.labels[i] for i in logits["original"].argmax(1)]
-    table["top1_deletion"] = [model.labels[i] for i in logits["deletion"].argmax(1)]
+    def change(condition: str, order: np.ndarray) -> dict[str, np.ndarray]:
+        measures = CHANGES[kind](outputs["original"], outputs[condition][order])
+        if kind == "embeddings":
+            other = cosine_similarity(enroll, outputs[condition][order])
+            measures |= score_change(scores["original"], other)
+        return measures
+
+    same = np.arange(len(clips))
+    changes = {c: change(c, same) for c in conditions}
+    changes["between_clips"] = change("original", partner)
+
+    # Each row of the statistics belongs to the same row of the clip list.
+    table = pd.concat([clips, audio_stats.drop(columns="filename")], axis=1)
+    if kind == "logits":
+        for c in outputs:
+            table[f"top1_{c}"] = [model.labels[i] for i in outputs[c].argmax(1)]
+    for c, values in texts.items():
+        table[f"text_{c}"] = values
+    for c, values in scores.items():
+        table[f"score_{c}"] = values
     for c, measures in changes.items():
         for m, values in measures.items():
             table[f"{m}_{c}"] = values
@@ -248,7 +343,7 @@ def run_experiment(
         for m, values in measures.items():
             mean, lo, hi = bootstrap_ci(values, rng, cfg["metrics"]["n_boot"])
             rows.append({"condition": c, "measure": m, "mean": mean, "ci_low": lo, "ci_high": hi})
-    for c in CONDITIONS:
+    for c in conditions:
         for m, values in changes[c].items():
             ratio, lo, hi = bootstrap_ratio_ci(values, changes["between_clips"][m], rng, cfg["metrics"]["n_boot"])
             verdict = within_control(lo, hi, cfg["metrics"]["within_margin"])
@@ -265,6 +360,20 @@ def run_experiment(
     for col in audio_stats.columns.drop("filename"):
         mean, lo, hi = bootstrap_ci(audio_stats[col].to_numpy(), rng, cfg["metrics"]["n_boot"])
         rows.append({"condition": "audio", "measure": col, "mean": mean, "ci_low": lo, "ci_high": hi})
+    if "truth" in cfg["data"]:
+        truth = clips[cfg["data"]["truth"]]
+        if kind == "transcripts":
+            truth = truth.map(model.normalize)
+        values_of = scores or outputs
+        errors = {c: error_statistic(kind, values_of[c], truth, labels) for c in outputs}
+        statistics = dict(errors)
+        for c in conditions:
+            statistics[f"{c}_minus_original"] = lambda idx, f=errors[c], g=errors["original"]: f(idx) - g(idx)
+        for c, statistic in statistics.items():
+            mean, lo, hi = bootstrap_statistic_ci(statistic, len(clips), rng, cfg["metrics"]["n_boot"])
+            rows.append(
+                {"condition": c, "measure": ERROR_NAMES[kind], "mean": mean, "ci_low": lo, "ci_high": hi},
+            )
     summary = pd.DataFrame(rows)
     summary.to_csv(out_dir / "summary.csv", index=False)
 
@@ -281,7 +390,8 @@ def run_experiment(
     (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     env = {"commit": _commit(), "device": device, "model": model.name, "versions": _versions()}
     (out_dir / "environment.json").write_text(json.dumps(env, indent=2))
-    np.savez_compressed(out_dir / "logits.npz", partner=partner, **logits)
+    if kind != "transcripts":  # clips.csv has the texts.
+        np.savez_compressed(out_dir / f"{kind}.npz", partner=partner, **outputs)
     return metrics
 
 
