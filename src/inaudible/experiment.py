@@ -9,6 +9,9 @@ Conditions, each compared with the output for the original clip:
 The rows "<condition>_vs_between" of summary.csv give the change as a ratio of the between-clip change,
 with the verdict of the refuting rule (docs/refuting_result.md).
 
+A config with the section "codecs" (codec -> bit rates in kbit/s) has one condition for each codec and bit rate
+instead, for example mp3_64. The other steps are the same.
+
 If the config has data.truth, the summary also has the error of the model against the truth: the top-1 error, the WER
 or the EER. The rows "<condition>_minus_original" give the increase of this error. data.truth is a column of the clip
 list: the class of the clip, its text, or 1 and 0 (target and non-target speaker, or bona fide and fake).
@@ -35,8 +38,16 @@ import soundfile as sf
 import yaml
 from scipy.signal import resample_poly
 
+from inaudible.codec import encode_decode
 from inaudible.data import DOWNLOADS, read_audio
-from inaudible.deletion import delete_random, delete_subthreshold, noise_to_mask, resynthesize, visqol_mos
+from inaudible.deletion import (
+    analyze,
+    delete_random,
+    delete_subthreshold,
+    noise_to_mask,
+    resynthesize,
+    visqol_mos,
+)
 from inaudible.masking import build_masking
 from inaudible.metrics import (
     CHANGES,
@@ -144,7 +155,7 @@ def playback_level(x: np.ndarray, masking: dict) -> tuple[float, float]:
     return playback_db, playback_db + level_dbfs
 
 
-AUDIO_SECTIONS = ["seed", "data", "masking", "audibility"]
+AUDIO_SECTIONS = ["seed", "data", "masking", "audibility", "codecs"]
 
 
 @dataclass
@@ -160,8 +171,8 @@ class ProcessedAudio:
     enroll: list[tuple[np.ndarray, int]] | None = None  # The other recording of each trial and its sample rate.
 
 
-def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
-    """Apply all conditions to each clip, and write the files of the listening test into out_dir."""
+def load_clips(cfg: dict, audio_dir: Path) -> tuple[pd.DataFrame, list[Path], list[tuple[np.ndarray, int]] | None]:
+    """The clip list, the audio files and the enrollment audio of the trials."""
     # A text can be the word "null", so pandas must not change it to NaN.
     clips = pd.read_csv(PROJECT_DIR / cfg["data"]["clip_list"], keep_default_na=False)
     if clips["filename"].duplicated().any():
@@ -173,6 +184,12 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
     enroll = None
     if "enroll" in clips:
         enroll = [read_audio(p) for p in download(clips["enroll"].tolist(), audio_dir)]
+    return clips, paths, enroll
+
+
+def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
+    """Apply all conditions to each clip, and write the files of the listening test into out_dir."""
+    clips, paths, enroll = load_clips(cfg, audio_dir)
     mcfg = cfg["masking"]
     use_visqol = cfg.get("audibility", {}).get("visqol", False)
     rng = np.random.default_rng(cfg["seed"])
@@ -226,6 +243,38 @@ def process_clips(cfg: dict, out_dir: Path, audio_dir: Path) -> ProcessedAudio:
     return ProcessedAudio(settings, clips, waves, sample_rates, pd.DataFrame(rows), time.time() - t0, enroll)
 
 
+def process_codecs(cfg: dict, audio_dir: Path) -> ProcessedAudio:
+    """Encode and decode each clip with each codec and bit rate.
+
+    The statistics give the real bit rate and the noise of the codec against the masking threshold of the original.
+    """
+    clips, paths, enroll = load_clips(cfg, audio_dir)
+    mcfg = cfg["masking"]
+    settings = {f"{codec}_{kbps}": (codec, kbps) for codec, rates in cfg["codecs"].items() for kbps in rates}
+    waves: dict[str, list[np.ndarray]] = {c: [] for c in ["original", *settings]}
+    sample_rates = []
+    rows = []
+    t0 = time.time()
+    for path in paths:
+        x, sr = read_audio(path)
+        playback_db, clip_db = playback_level(x, mcfg)
+        model = build_masking(mcfg["model"], sr, mcfg["n_fft"], playback_db)
+        _, threshold_db = model.threshold(np.abs(analyze(x, mcfg["n_fft"])) ** 2)
+        row = {"filename": path.name, "playback_db": playback_db, "clip_spl_db": clip_db}
+        waves["original"].append(x)
+        for c, (codec, kbps) in settings.items():
+            y, row[f"kbps_{c}"] = encode_decode(x, sr, codec, kbps)
+            for key, value in noise_to_mask(x, y, threshold_db, model).items():
+                row[f"{key}_{c}"] = value
+            if cfg.get("audibility", {}).get("visqol", False):
+                row[f"visqol_{c}"] = visqol_mos(x, y, sr)
+            waves[c].append(y)
+        rows.append(row)
+        sample_rates.append(sr)
+    sections = {k: copy.deepcopy(cfg.get(k)) for k in AUDIO_SECTIONS}
+    return ProcessedAudio(sections, clips, waves, sample_rates, pd.DataFrame(rows), time.time() - t0, enroll)
+
+
 def check_truth(output: str, truth: pd.Series, labels: list[str]) -> None:
     """Find an incorrect truth column before the inference, not after it."""
     if output == "logits" and not set(truth) <= set(labels):
@@ -270,7 +319,7 @@ def run_experiment(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     if audio is None:
-        audio = process_clips(cfg, out_dir, audio_dir)
+        audio = process_codecs(cfg, audio_dir) if "codecs" in cfg else process_clips(cfg, out_dir, audio_dir)
     if audio.settings != {k: cfg.get(k) for k in AUDIO_SECTIONS}:
         raise ValueError(f"the audio has different settings than the config of {cfg.get('codename')}")
     clips, audio_stats = audio.clips, audio.stats

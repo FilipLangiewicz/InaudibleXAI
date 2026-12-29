@@ -1,6 +1,7 @@
 """The complete pipeline on a few synthetic clips with a small model. It needs no network and no GPU."""
 
 import json
+import shutil
 
 import numpy as np
 import pandas as pd
@@ -169,6 +170,28 @@ def test_pipeline_with_a_detector(tmp_path, audio_dir):
     summary, _ = run_with_truth(tmp_path, audio_dir, DummyDetector(), {"truth": [1, 0, 1, 0]})
     assert ("deletion_minus_original", "eer") in summary.index
     assert summary.loc[("resynthesis", "score_change"), "mean"] == pytest.approx(0, abs=1e-9)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_pipeline_with_codecs(tmp_path, audio_dir):
+    cfg = base_config()
+    cfg["data"]["truth"] = "category"
+    cfg["masking"].update({"model": "lin_abdulla", "playback_db": 96.0})
+    cfg["codecs"] = {"mp3": [128, 32], "opus": [16]}
+    model = BandEnergyModel()
+    model.labels[0] = "test"
+    experiment.run_experiment(cfg, tmp_path / "out", audio_dir, "cpu", model)
+    summary = pd.read_csv(tmp_path / "out" / "summary.csv").set_index(["condition", "measure"])
+    for condition in ["mp3_128", "mp3_32", "opus_16"]:
+        for suffix, measure in [
+            ("", "js_divergence"),
+            ("_vs_between", "js_divergence"),
+            ("_minus_original", "top1_error"),
+        ]:
+            assert (condition + suffix, measure) in summary.index
+    assert summary.loc[("audio", "kbps_mp3_32"), "mean"] == pytest.approx(32, rel=0.2)
+    assert summary.loc[("audio", "nmr_db_mp3_128"), "mean"] < summary.loc[("audio", "nmr_db_mp3_32"), "mean"]
+    assert "deletion" not in summary.index.get_level_values("condition")
 
 
 def test_a_clip_can_be_only_one_time_in_the_list(tmp_path, audio_dir):

@@ -74,6 +74,22 @@ Decision of 2026-12-23: all new jobs use one deletion rule, the rule `band` (con
 - The results with the rule `bin` stay in the repository. They show why the rule changed. We do not run new jobs with this rule.
 - The margin of 5 %, the levels, the masking models and the steps of the decision do not change.
 
+## The codecs
+
+All codec jobs (H3) use the same 6 conditions. We set them on 2026-12-29, before the first codec job.
+
+| Codec | Encoder | Bit rates (mono) |
+|---|---|---|
+| MP3 | libmp3lame, constant bit rate | 128, 64 and 32 kbit/s |
+| Opus | libopus, variable bit rate (the default) | 64, 32 and 16 kbit/s |
+
+- Shi (2026, paper 5 of the design proposal) uses the same 6 conditions for speech, with ffmpeg.
+- For Opus, RFC 7587 (section 3.1.1) recommends 16 to 20 kbit/s for wideband speech, 28 to 40 kbit/s for fullband speech and 48 to 64 kbit/s for fullband mono music. Thus the 3 rates agree with 3 typical uses.
+- MP3 permits 32 kbit/s or more at 44.1 kHz, and 160 kbit/s or less at 16 kHz. Thus the 3 rates are possible for the clips of all tasks.
+- The decoded clip has the alignment, the sample rate and the length of the original.
+- The measure for H3 is the increase of the error against the truth (rows `<codec>_<rate>_minus_original` of `summary.csv`).
+- H3 also says that the codec removes the inaudible part first. The columns `nmr_db` and `fraction_bands_audible` compare the noise of the codec with the threshold of `mpeg1` at 96 dB. Thus they show at which bit rate the noise becomes audible.
+
 ## The controls
 
 All controls come from the project card:
