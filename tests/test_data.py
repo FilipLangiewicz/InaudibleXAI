@@ -93,3 +93,5 @@ def test_librispeech_list_and_download(tmp_path, monkeypatch):
     paths = data.download_librispeech(names, tmp_path / "clips")
     assert [p.name for p in paths] == names
     assert all(p.exists() for p in paths)
+    with pytest.raises(ValueError, match="99-7-0000.flac"):
+        data.download_librispeech([*names, "99-7-0000.flac"], tmp_path / "clips")
