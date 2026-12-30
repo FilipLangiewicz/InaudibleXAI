@@ -1,0 +1,32 @@
+site_name: inaudible
+site_description: How much an audio model uses sound that a human cannot hear
+repo_url: https://github.com/FilipLangiewicz/InaudibleXAI
+theme:
+  name: material
+  features: [content.code.copy]
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            show_root_heading: true
+            show_source: false
+            members_order: source
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - User guide: usage.md
+  - Your own model: own-model.md
+  - API: api.md
+  - The project:
+      - Hypotheses and decision rules: refuting_result.md
+      - Literature review: literature-review.md
+      - Experimental environment: environment.md
+      - Work plan: work_plan.md
+      - Design proposal (Polish): design_proposal.md

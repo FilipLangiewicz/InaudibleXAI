@@ -1,0 +1,24 @@
+experiment: t3-asr
+seed: 0
+data:
+  source: librispeech
+  clip_list: data/clips/librispeech_t3.csv
+  truth: text
+masking:
+  n_fft: 512
+  model: lin_abdulla
+  playback_db: 92.0
+  rule: band
+audibility:
+  visqol: true
+model:
+  name: wav2vec2
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: wav2vec2-librispeech-v1-lin_abdulla-92-band
+job: wav2vec2-librispeech-v1
+variant:
+  masking.model: lin_abdulla
+  masking.playback_db: 92.0
+  masking.rule: band

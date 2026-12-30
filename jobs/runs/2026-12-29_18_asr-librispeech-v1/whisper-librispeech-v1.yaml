@@ -1,0 +1,17 @@
+# T3 (issue #15). The grid sets the masking model, the playback level and the deletion rule.
+experiment: t3-asr
+grid: jobs/grid.yaml
+seed: 0
+data:
+  source: librispeech
+  clip_list: data/clips/librispeech_t3.csv
+  truth: text
+masking:
+  n_fft: 512
+audibility:
+  visqol: true
+model:
+  name: whisper
+metrics:
+  n_boot: 10000
+  within_margin: 0.05  # margin of the refuting rule (ratio to the between-clip change)
