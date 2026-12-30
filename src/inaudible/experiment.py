@@ -126,7 +126,7 @@ def _commit() -> str:
 
 def _versions() -> dict[str, str]:
     versions = {"python": platform.python_version()}
-    for name in ["numpy", "scipy", "visqol", "torch", "transformers"]:
+    for name in ["numpy", "scipy", "visqol", "torch", "transformers", "speechbrain"]:
         try:
             versions[name] = __import__(name).__version__
         except ImportError:
