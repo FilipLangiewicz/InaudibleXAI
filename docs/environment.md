@@ -11,7 +11,8 @@ This file describes the setup that runs the experiments of the project. The rule
 | Commands | just | `justfile` |
 | Format, lint, types | ruff (line length 120), mypy for the core modules | `pyproject.toml` |
 | Checks before each commit | pre-commit (ruff format, ruff check, mypy) | `.pre-commit-config.yaml` |
-| Tests | pytest | `tests/` |
+| Tests | pytest, tox (Python 3.11, 3.12 and 3.13), GitHub Actions | `tests/`, `.github/workflows/checks.yml` |
+| Documentation | MkDocs (Material), mkdocstrings | `mkdocs.yml`, `docs/` |
 | Configs of the experiments | one YAML file for each run, separate from the code | `jobs/runs/<folder>/<codename>.yaml` |
 | Compute | Kaggle (T4 GPU), local CPU for short tests | `jobs/`, `KAGGLE.md` |
 | Experiment tracking | MLflow, local SQLite store | `mlflow.db` (not in git) |
@@ -22,8 +23,8 @@ This file describes the setup that runs the experiments of the project. The rule
 | Group | Packages | Where |
 |---|---|---|
 | main | NumPy, SciPy, soundfile, PyYAML, pandas, visqol-python (ViSQOL) | local machines and Kaggle |
-| `models` (optional) | PyTorch, Transformers | Kaggle only |
-| `dev` | pytest, ruff, mypy, pre-commit, Kaggle CLI, MLflow, Jupyter kernel, matplotlib | local machines only |
+| `models` (optional) | PyTorch, Transformers, SpeechBrain | Kaggle only |
+| `dev` | pytest, ruff, mypy, pre-commit, Kaggle CLI, MLflow, Jupyter kernel, matplotlib, tox, MkDocs | local machines only |
 
 Kaggle has its own PyTorch GPU build. Thus a job installs only the package and its main dependencies.
 
@@ -34,6 +35,9 @@ Kaggle has its own PyTorch GPU build. Thus a job installs only the package and i
 | `just install` | Install the locked environment. |
 | `just test` | Run the tests. |
 | `just lint` | Check the format, the lint rules and the types. |
+| `just tox` | Run the tests on each Python version. |
+| `just docs` | Show the documentation in the browser. |
+| `just build` | Build the package. |
 | `just push <folder>` | Send a job to Kaggle. |
 | `just fetch <folder>` | Download the small outputs of a job and record the run in MLflow. |
 | `just mlflow` | Open the MLflow interface. |
