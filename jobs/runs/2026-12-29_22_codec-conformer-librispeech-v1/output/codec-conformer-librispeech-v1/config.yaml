@@ -1,0 +1,25 @@
+experiment: t5-codecs
+seed: 0
+data:
+  source: librispeech
+  clip_list: data/clips/librispeech_t3.csv
+  truth: text
+masking:
+  n_fft: 512
+  model: mpeg1
+  playback_db: 96.0
+codecs:
+  mp3:
+  - 128
+  - 64
+  - 32
+  opus:
+  - 64
+  - 32
+  - 16
+model:
+  name: conformer
+metrics:
+  n_boot: 10000
+  within_margin: 0.05
+codename: codec-conformer-librispeech-v1
