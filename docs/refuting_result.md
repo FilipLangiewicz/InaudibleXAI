@@ -70,7 +70,7 @@ Decision of 2026-12-23: all new jobs use one deletion rule, the rule `band` (con
 - MPEG layer II also compares the noise summed over a subband with the minimum threshold in the subband. The thresholds do not change.
 - We selected the rule `band` after the results of 6 models with the rule `bin`, but before any result of a model with the rule `band`. The listening tests are the reason, not the results of the models. The paper must say this.
 - The refuting result keeps the words of the card. The rule `band` now makes the sub-threshold deletion for it.
-- The attribution mass (H2) uses the same bins: the bins that the rule `band` removes from the clip (`~Deletion.audible` in the code). Thus H1 and H2 are about the same sound. We decided this on 2026-12-23, before the first run of T4. We knew only the mass of random maps. Issue #17 sets the comparison with the random map.
+- The attribution mass (H2) uses the same bins: the bins that the rule `band` removes from the clip (`~Deletion.audible` in the code). Thus H1 and H2 are about the same sound. We decided this on 2026-12-23, before the first run of T4. We knew only the mass of random maps. The section "How we decide H2" sets the comparison with the random map (issue #17).
 - The results with the rule `bin` stay in the repository. They show why the rule changed. We do not run new jobs with this rule.
 - The margin of 5 %, the levels, the masking models and the steps of the decision do not change.
 
@@ -138,4 +138,32 @@ With the rule "band", two variants of the birds are "not clear" on 300 clips: Bi
 
 The margin of 5 % is a decision of the team. It is the same value as in the first version of this file. The rows `deletion_vs_between` of `summary.csv` give the ratio, its interval and the verdict.
 
-We set the rule for the attribution mass before T4.
+## How we decide H2 for one map method, model and task
+
+We set this rule on 2026-12-30, before the first run of T4 (issue #17). We knew only the mass of random maps.
+
+1. Project each map onto the common grid (`src/inaudible/grid.py`).
+2. For each clip, compute the share of the absolute map mass in the bins that the rule `band` removes. The absolute value treats signed maps (IG, LRP, occlusion) and positive maps (Grad-CAM) the same way.
+3. For each clip, compute the same share for 10 random maps. A random map has the input type and the projection of the model. The reference of the clip is the mean of the 10 shares.
+4. Divide the mean share of the maps by the mean share of the reference.
+5. Compute the 95 % bootstrap interval of this ratio. Each resample uses the same clips for both means.
+6. Compare the interval with the margin of 1.25:
+   - If the lower limit is above 1.25, the map puts more weight on inaudible bins than a random map (H2 for this method, model and task).
+   - If the upper limit is below 1.25, the map does not put more weight on inaudible bins than a random map (the refuting result). A ratio below 1 also gives this verdict.
+   - In all other cases, the result is not clear. Then we add clips one time, with step 5 of the rule for H1.
+
+`compare_with_random()` in `src/inaudible/mass.py` applies steps 4 to 6.
+
+Why we compare with a random map, and not with a fixed share:
+
+- The share of a random map depends on the input type, the masking model and the level. On the 300 clips of `data/clips/esc50_t3.csv`, it is between 3.0 % (waveform input, `lin_abdulla`, 96 dB) and 32.0 % (AST-BirdSet input, `mpeg1`, 92 dB).
+- Thus the raw share is not comparable between models.
+
+Why the margin is 1.25:
+
+- We compared 20 random maps with the mean of 10 other random maps, with the steps 4 and 5 (`python -m inaudible.mass`, results in `data/checks/random_map_noise.csv`).
+- All intervals are between 0.998 and 1.002 for the mel inputs, and between 0.993 and 1.006 for the waveform input.
+- Thus the noise of the random map does not give a margin. A margin near 1 would call a very small difference "H2".
+- The margin of 1.25 is a decision of the team. It is the effect size that we call important: 25 % more mass in the inaudible bins than a random map. For AST with `mpeg1` at 96 dB, this is a share of 32 % against 25.5 %.
+
+The margin, the number of random maps and the measure do not change after the first run of T4.
