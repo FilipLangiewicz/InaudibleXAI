@@ -154,7 +154,13 @@ def download_librispeech(filenames: list[str], dest: Path) -> list[Path]:
             for member in tar:
                 name = Path(member.name).name
                 if name in missing:
-                    (dest / name).write_bytes(tar.extractfile(member).read())  # type: ignore[union-attr]
+                    # If the copy stops, the next call must not find a part of the clip.
+                    part = dest / f"{name}.{os.getpid()}.part"
+                    part.write_bytes(tar.extractfile(member).read())  # type: ignore[union-attr]
+                    part.replace(dest / name)
+                    missing.remove(name)
+        if missing:
+            raise ValueError(f"the archive does not have these clips: {sorted(missing)}")
     return [dest / name for name in filenames]
 
 
