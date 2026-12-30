@@ -1,6 +1,6 @@
 [project]
 name = "inaudible"
-version = "0.1.0"
+version = "1.0.0"
 description = "Measure how much of an audio model's decision and explanation lies below the masking threshold."
 authors = [
     { name = "Joanna Kiesiak" },
