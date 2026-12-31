@@ -37,6 +37,12 @@ BIRD_CLIP_S = 5  # The segments of BirdSet, and the length of an ESC-50 clip.
 # The corpus comes from MP3 files of LibriVox. Thus a lossy codec already changed each clip.
 LIBRISPEECH = ("https://www.openslr.org/resources/12/test-clean.tar.gz", "md5:32fa31d27d2e1cad72775fee3f4849a9")
 WHISPER_WINDOW_S = 30  # Whisper cuts a longer clip.
+# ASVspoof 2019 LA (ODC-By): one zip of 7.6 GB. The jobs read only the files that they need with HTTP range requests.
+# The zip has a CRC for each file, and zipfile checks it. The MD5 of the full zip is 30c98f11d8b2bc21f2c257bfd78bb5c5.
+ASVSPOOF_LA_URL = "https://datashare.ed.ac.uk/server/api/core/bitstreams/a9f87c35-f055-4015-80e2-2fdff0d46269/content"
+ASVSPOOF_LA_SIZE = 7640952520
+ASVSPOOF_PROTOCOL = "LA/ASVspoof2019_LA_cm_protocols/ASVspoof2019.LA.cm.eval.trl.txt"
+ASVSPOOF_AUDIO = "LA/ASVspoof2019_LA_eval/flac"
 
 CACHE_DIR = Path.home() / ".cache" / "inaudible"
 
@@ -112,6 +118,29 @@ def make_librispeech_list(archive: Path, n_clips: int, n_listen: int, seed: int)
     return clips
 
 
+def make_asvspoof_list(protocol: str, n_clips: int, n_listen: int, seed: int) -> pd.DataFrame:
+    """Select n_clips / 2 bona fide clips and n_clips / 2 spoofed clips of the evaluation partition.
+
+    The spoofed clips have the same number of clips for each attack, as far as n_clips permits. The clips of each
+    group come from as many speakers as possible. Thus a longer list includes a shorter one. truth is 1 for a bona fide
+    clip, because the models give a high score to bona fide speech.
+    """
+    rows = [line.split() for line in protocol.splitlines() if line.strip()]
+    clips = pd.DataFrame([(r[0], f"{r[1]}.flac", r[3]) for r in rows], columns=["speaker", "filename", "attack"])
+    clips["attack"] = clips["attack"].replace("-", "bonafide")
+    clips["truth"] = (clips["attack"] == "bonafide").astype(int)
+
+    rng = np.random.default_rng(seed)
+    clips = clips.iloc[rng.permutation(len(clips))]
+    for keys in [["attack", "speaker"], ["attack"]]:
+        clips = clips.iloc[np.argsort(clips.groupby(keys).cumcount(), kind="stable")]
+    half = [clips[clips["truth"] == t].head(n_clips // 2) for t in (1, 0)]
+    listen = pd.concat([h.head(n_listen // 2) for h in half])["filename"]
+    clips = pd.concat(half).sort_values("filename", ignore_index=True)
+    clips["listen"] = clips["filename"].isin(listen).astype(int)
+    return clips[["filename", "speaker", "attack", "truth", "listen"]]
+
+
 def download_esc50(filenames: list[str], dest: Path) -> list[Path]:
     """Download the clips into dest. A clip that exists already is not downloaded again."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -164,6 +193,56 @@ def download_librispeech(filenames: list[str], dest: Path) -> list[Path]:
     return [dest / name for name in filenames]
 
 
+class RemoteFile(io.RawIOBase):
+    """A read-only file on a web server that permits HTTP range requests."""
+
+    def __init__(self, url: str, size: int) -> None:
+        self.url, self.size, self.pos = url, size, 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.pos = {0: offset, 1: self.pos + offset, 2: self.size + offset}[whence]
+        return self.pos
+
+    def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
+        end = min(self.pos + len(buffer), self.size)
+        if end <= self.pos:
+            return 0
+        request = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end - 1}"})
+        with urllib.request.urlopen(request) as response:
+            data = response.read()
+        if len(data) != end - self.pos:
+            raise OSError(f"{self.url}: the server did not give the range {self.pos}-{end - 1}")
+        buffer[: len(data)] = data
+        self.pos = end
+        return len(data)
+
+
+def asvspoof_zip() -> zipfile.ZipFile:
+    return zipfile.ZipFile(io.BufferedReader(RemoteFile(ASVSPOOF_LA_URL, ASVSPOOF_LA_SIZE), buffer_size=1 << 20))
+
+
+def download_asvspoof(filenames: list[str], dest: Path) -> list[Path]:
+    """Copy the clips of make_asvspoof_list() from the zip on the server into dest. The zip is not downloaded."""
+    dest.mkdir(parents=True, exist_ok=True)
+    missing = [name for name in filenames if not (dest / name).exists()]
+    if missing:
+        with asvspoof_zip() as archive:
+            for name in missing:
+                part = dest / f"{name}.{os.getpid()}.part"
+                part.write_bytes(archive.read(f"{ASVSPOOF_AUDIO}/{name}"))
+                part.replace(dest / name)
+    return [dest / name for name in filenames]
+
+
 def local_files(filenames: list[str], dest: Path) -> list[Path]:
     """The clips of the user. They must be in dest already."""
     paths = [dest / name for name in filenames]
@@ -173,7 +252,13 @@ def local_files(filenames: list[str], dest: Path) -> list[Path]:
     return paths
 
 
-DOWNLOADS = {"local": local_files, "esc50": download_esc50, "hsn": download_hsn, "librispeech": download_librispeech}
+DOWNLOADS = {
+    "local": local_files,
+    "esc50": download_esc50,
+    "hsn": download_hsn,
+    "librispeech": download_librispeech,
+    "asvspoof": download_asvspoof,
+}
 
 
 def _download(url: str, path: Path, attempts: int = 5) -> None:
@@ -233,3 +318,10 @@ if __name__ == "__main__":
     # The same selection with more clips, for a result that is not clear on 300 clips. It includes the 300 clips.
     speech = make_librispeech_list(fetch(*LIBRISPEECH), 800, 0, seed=0)
     speech.to_csv(lists / "librispeech_t3_800.csv", index=False, lineterminator="\n")
+    with asvspoof_zip() as archive:
+        protocol = archive.read(ASVSPOOF_PROTOCOL).decode()
+    spoof = make_asvspoof_list(protocol, 300, 10, seed=0)
+    spoof.to_csv(lists / "asvspoof_t3.csv", index=False, lineterminator="\n")
+    # The same selection with more clips, for a result that is not clear on 300 clips. It includes the 300 clips.
+    spoof = make_asvspoof_list(protocol, 800, 0, seed=0)
+    spoof.to_csv(lists / "asvspoof_t3_800.csv", index=False, lineterminator="\n")
