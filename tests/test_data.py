@@ -95,3 +95,54 @@ def test_librispeech_list_and_download(tmp_path, monkeypatch):
     assert all(p.exists() for p in paths)
     with pytest.raises(ValueError, match="99-7-0000.flac"):
         data.download_librispeech([*names, "99-7-0000.flac"], tmp_path / "clips")
+
+
+def asvspoof_protocol() -> str:
+    """4 speakers, 8 bona fide clips and 3 clips of each of 3 attacks."""
+    lines = [f"S{k % 4} LA_E_{k:03d} - - bonafide" for k in range(8)]
+    lines += [f"S{k % 4} LA_E_{100 + 10 * a + k:03d} - A{a:02d} spoof" for a in (7, 8, 9) for k in range(3)]
+    return "\n".join(lines) + "\n"
+
+
+def test_asvspoof_list_is_balanced_and_nested():
+    clips = data.make_asvspoof_list(asvspoof_protocol(), n_clips=8, n_listen=2, seed=0)
+    assert clips["truth"].value_counts().to_dict() == {1: 4, 0: 4}
+    spoof = clips[clips["truth"] == 0]["attack"].value_counts()
+    assert set(spoof.index) == {"A07", "A08", "A09"} and spoof.max() - spoof.min() <= 1
+    assert clips[clips["truth"] == 1]["speaker"].nunique() == 4
+    assert (clips["attack"] == "bonafide").equals(clips["truth"] == 1)
+    assert clips[clips["listen"] == 1]["truth"].tolist().count(1) == 1 and clips["listen"].sum() == 2
+    longer = data.make_asvspoof_list(asvspoof_protocol(), n_clips=14, n_listen=0, seed=0)
+    assert set(clips["filename"]) <= set(longer["filename"])
+
+
+def test_download_asvspoof_copies_the_clips_from_the_zip(tmp_path, monkeypatch):
+    with zipfile.ZipFile(tmp_path / "LA.zip", "w") as archive:
+        for name in ("LA_E_001.flac", "LA_E_002.flac"):
+            archive.writestr(f"{data.ASVSPOOF_AUDIO}/{name}", name.encode())
+    monkeypatch.setattr(data, "asvspoof_zip", lambda: zipfile.ZipFile(tmp_path / "LA.zip"))
+    paths = data.download_asvspoof(["LA_E_002.flac"], tmp_path / "clips")
+    assert paths[0].read_bytes() == b"LA_E_002.flac"
+    assert not list((tmp_path / "clips").glob("*.part"))
+
+
+def test_remote_file_reads_ranges(monkeypatch):
+    content = bytes(range(256)) * 10
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+    def urlopen(request):
+        start, end = map(int, request.get_header("Range").removeprefix("bytes=").split("-"))
+        return Response(content[start : end + 1])
+
+    monkeypatch.setattr(data.urllib.request, "urlopen", urlopen)
+    f = io.BufferedReader(data.RemoteFile("http://example", len(content)), buffer_size=100)
+    f.seek(250)
+    assert f.read(20) == content[250:270]
+    f.seek(-5, 2)
+    assert f.read() == content[-5:]
